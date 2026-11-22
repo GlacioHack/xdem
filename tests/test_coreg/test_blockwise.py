@@ -50,12 +50,52 @@ class TestBlockwiseCoreg:
     def test_init_with_valid_parameters(self, mp_config, step, tmp_path) -> None:
         """Test initialization with valid multiprocessing config only."""
         coreg_obj = xdem.coreg.BlockwiseCoreg(step=step, mp_config=mp_config, block_size_fit=25, block_size_apply=25)
+        assert coreg_obj.procstep is step
+        assert coreg_obj.parent_path == tmp_path
         assert coreg_obj.block_size_apply == 25
         assert coreg_obj.block_size_fit == 25
         assert coreg_obj.apply_z_correction is False
         assert coreg_obj.output_path_aligned == tmp_path / "aligned_dem.tif"
-        assert coreg_obj.meta == {'inputs': {'block_size_fit': 25, 'block_size_apply': 25}}
-        ass
+        assert coreg_obj.meta == {"inputs": {"block_size_fit": 25, "block_size_apply": 25}}
+
+    def test_info(self, blockwise_coreg, example_data, capsys) -> None:
+        """Test info before and after fit and apply."""
+        infos_before_fit = blockwise_coreg.info(as_str=True)
+
+        assert capsys.readouterr().out == ""
+        assert "Blockwise information" in infos_before_fit
+        assert "Block size fit:       25" in infos_before_fit
+        assert "Block size apply:     25" in infos_before_fit
+        assert "Generic coregistration information" in infos_before_fit
+        assert "Method:       NuthKaab" in infos_before_fit
+        assert "\n".join(infos_before_fit.split("\n")[3:]) == blockwise_coreg.procstep.info(as_str=True)
+
+        # fit
+        ref, tba, mask = example_data
+        blockwise_coreg.fit(ref, tba, mask)
+        infos_fit = blockwise_coreg.info(as_str=True)
+
+        # entete fit
+
+        infos_before_fit_lines = infos_before_fit.split("\n")
+        infos_fit_lines = infos_fit.split("\n")
+        print(infos_before_fit_lines)
+        fit_called_index = infos_before_fit_lines.index("  Fit called?   False ")
+        assert infos_before_fit_lines[fit_called_index] == "  Fit called?   False "
+        assert infos_fit_lines[fit_called_index] == "  Fit called?   True "
+
+        before = infos_before_fit_lines[:-2]
+        after = infos_fit_lines[: len(infos_before_fit_lines) - 2]
+        before.pop(fit_called_index)
+        after.pop(fit_called_index)
+        assert before == after
+
+        blockwise_coreg.apply(tba)
+        info_after_apply = blockwise_coreg.info(as_str=True)
+        info_after_apply_lines = info_after_apply.split("\n")
+        infos_fit_lines.pop(fit_called_index)
+        info_after_apply_lines.pop(fit_called_index)
+        assert infos_fit_lines == info_after_apply_lines
 
     def test_init_raises_if_both_mp_config_and_parent_path_are_provided(self, mp_config, step, tmp_path) -> None:
         """Test error is raised when both 'mp_config' and 'parent_path' are set."""
