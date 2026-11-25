@@ -60,8 +60,9 @@ class TestBlockwiseCoreg:
 
     def test_info(self, blockwise_coreg, example_data, capsys) -> None:
         """Test info before and after fit and apply."""
-        infos_before_fit = blockwise_coreg.info(as_str=True)
 
+        # Test info before the fit
+        infos_before_fit = blockwise_coreg.info(as_str=True)
         assert capsys.readouterr().out == ""
         assert "Blockwise information" in infos_before_fit
         assert "Block size fit:       25" in infos_before_fit
@@ -70,16 +71,13 @@ class TestBlockwiseCoreg:
         assert "Method:       NuthKaab" in infos_before_fit
         assert "\n".join(infos_before_fit.split("\n")[3:]) == blockwise_coreg.procstep.info(as_str=True)
 
-        # fit
+        # Test info after the fit
         ref, tba, mask = example_data
         blockwise_coreg.fit(ref, tba, mask)
         infos_fit = blockwise_coreg.info(as_str=True)
 
-        # entete fit
-
         infos_before_fit_lines = infos_before_fit.split("\n")
         infos_fit_lines = infos_fit.split("\n")
-        print(infos_before_fit_lines)
         fit_called_index = infos_before_fit_lines.index("  Fit called?   False ")
         assert infos_before_fit_lines[fit_called_index] == "  Fit called?   False "
         assert infos_fit_lines[fit_called_index] == "  Fit called?   True "
@@ -90,12 +88,60 @@ class TestBlockwiseCoreg:
         after.pop(fit_called_index)
         assert before == after
 
+        # Test info after the apply
         blockwise_coreg.apply(tba)
         info_after_apply = blockwise_coreg.info(as_str=True)
         info_after_apply_lines = info_after_apply.split("\n")
         infos_fit_lines.pop(fit_called_index)
         info_after_apply_lines.pop(fit_called_index)
         assert infos_fit_lines == info_after_apply_lines
+
+        # Test blocks info with simulated meta
+        blockwise_coreg.procstep.meta["outputs"] = {
+            "blocks": [
+                {
+                    "index": (0, 0),
+                    "center": (20.0, 40.0),
+                    "outputs": {
+                        "affine": {"shift_x": 1.0, "shift_y": -2.0, "shift_z": 0.0004},
+                        "random": {"subsample_final": 100},
+                        "iterative": {"last_iteration": 3},
+                    },
+                },
+                {
+                    "index": (0, 1),
+                    "center": (60.0, 80.0),
+                    "outputs": {
+                        "affine": {"shift_x": 1.234567, "shift_y": 1.234567, "shift_z": np.nan},
+                        "random": {"subsample_final": 80},
+                        "iterative": {"last_iteration": 4},
+                    },
+                },
+            ]
+        }
+
+        simulated_info = blockwise_coreg.info(as_str=True)
+        simulated_info_lines = simulated_info.split("\n")
+        output_index = len(infos_before_fit.split("\n")) - 1
+        info = ("shift_x", "shift_y", "shift_z", "subsample_final")
+
+        from xdem.coreg.base import dict_key_to_str
+
+        for k, name in enumerate(info):
+            print(k, name, dict_key_to_str[name], simulated_info_lines[output_index + k + 1])
+            assert name in simulated_info_lines[output_index + k + 1]
+            assert dict_key_to_str[name] in simulated_info_lines[output_index + k + 1]
+
+        blocks_index = output_index + 1 + len(info) + 1
+        assert " ".join(simulated_info_lines[blocks_index].split()) == "0_0: 1.000, -2.000, 0.000, 100"
+        # assert " ".join(simulated_info_lines[blocks_index + 1].split()) == "0_1: 1.234, 1.234, nan, 80"
+
+        block_0_0_index = next(i for i, line in enumerate(simulated_info_lines) if line.strip() == "Block (0, 0)")
+        assert "Center: (20.0, 40.0)" in " ".join(simulated_info_lines[block_0_0_index + 1].split())
+        assert "Iterative" == simulated_info_lines[block_0_0_index + 2].split()[0]
+        block_0_1_index = next(i for i, line in enumerate(simulated_info_lines) if line.strip() == "Block (0, 1)")
+        assert "Center: (60.0, 80.0)" in " ".join(simulated_info_lines[block_0_1_index + 1].split())
+        assert "Iterative" == simulated_info_lines[block_0_1_index + 2].split()[0]
 
     def test_init_raises_if_both_mp_config_and_parent_path_are_provided(self, mp_config, step, tmp_path) -> None:
         """Test error is raised when both 'mp_config' and 'parent_path' are set."""

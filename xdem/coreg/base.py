@@ -1424,7 +1424,11 @@ class Coreg:
                             category_values = outputs.get(category, {})
                             if name in category_values:
                                 column = (category, name)
-                                tables[column] = str(float(category_values[name]))
+                                tables[column] = (
+                                    f"{category_values[name]:.3f}"
+                                    if isinstance(category_values[name], (float, np.floating))
+                                    else str(category_values[name])
+                                )
                                 if column not in columns:
                                     columns.append(column)
                         for category, category_values in outputs.items():
@@ -1456,20 +1460,19 @@ class Coreg:
                                 f"{' ' * (indent + 2)}{name}:".ljust(tab) + dict_key_to_str.get(name, name) + "\n"
                             )
                         widths = [
-                            max(len(column[1]), *(len(tables.get(column, "nan")) for _, tables in rows))
-                            for column in columns
+                            max(len(column[1]), *(len(row.get(column, "nan")) for _, row in rows)) for column in columns
                         ]
-                        label_width = max(tab, max(len(index) + indent + 5 for index, _ in rows))
+                        label_width = max(tab, max(len(r) + indent + 5 for r, _ in rows))
                         lines.append(
                             f"{' ' * (indent + 2)}Blocks".ljust(label_width)
                             + ", ".join(column[1].rjust(width) for column, width in zip(columns, widths))
                             + "\n"
                         )
-                        for index, tables in rows:
+                        for r, row in rows:
                             lines.append(
-                                f"{' ' * (indent + 4)}{index}:".ljust(label_width)
+                                f"{' ' * (indent + 4)}{r}:".ljust(label_width)
                                 + ", ".join(
-                                    tables.get(column, "nan").rjust(width) for column, width in zip(columns, widths)
+                                    row.get(column, "nan").rjust(width) for column, width in zip(columns, widths)
                                 )
                                 + "\n"
                             )
