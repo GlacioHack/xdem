@@ -1,5 +1,5 @@
 # Copyright (c) 2024 xDEM developers
-# Copyright (c) 2025 Centre National d'Etudes Spatiales (CNES).
+# Copyright (c) 2025 Centre National d'Etudes Spatiales (CNES)
 #
 # This file is part of the xDEM project:
 # https://github.com/glaciohack/xdem
@@ -79,7 +79,7 @@ class BlockwiseCoreg:
 
         if isinstance(step, type):
             raise ValueError(
-                "The 'step' argument must be an instantiated Coreg subclass. " "Hint: write e.g. ICP() instead of ICP"
+                "The 'step' argument must be an instantiated Coreg subclass. Hint: write e.g. ICP() instead of ICP"
             )
         if not step.is_affine:
             raise ValueError("The blockwise coregistration only supports affine coregistration methods.")
@@ -142,7 +142,7 @@ class BlockwiseCoreg:
             coreg_method.meta["outputs"] = {"affine": {"shift_z": np.nan}}
             return coreg_method
         else:
-            if inlier_mask:
+            if inlier_mask is not None:
                 inlier_mask = inlier_mask.crop(ref_dem_tiled)
             try:
                 return coreg_method.fit(ref_dem_tiled, tba_dem_tiled, inlier_mask)
@@ -194,7 +194,6 @@ class BlockwiseCoreg:
         self.shifts_z = []  # type: ignore
 
         for idx, (coreg, tile_coords) in enumerate(outputs_coreg):
-
             shift_x = coreg.meta["outputs"]["affine"].get("shift_x", np.nan)
             shift_y = coreg.meta["outputs"]["affine"].get("shift_y", np.nan)
             shift_z = coreg.meta["outputs"]["affine"].get("shift_z", np.nan)
@@ -341,7 +340,7 @@ class BlockwiseCoreg:
             new_dem = _grid_pointcloud(
                 trans_epc,
                 grid_coords=tba_dem_tile.coords(grid=False),
-                data_column_name="z",
+                data_name="z",
                 resampling=resampling,
             )[0]
 

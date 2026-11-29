@@ -41,8 +41,8 @@ class TestBiasCorr:
     fit_args_rst_rst = dict(reference_elev=ref, to_be_aligned_elev=tba, inlier_mask=inlier_mask)
 
     # Convert DEMs to points with a bit of subsampling for speed-up
-    tba_pts = tba.to_pointcloud(data_column_name="z")
-    ref_pts = ref.to_pointcloud(data_column_name="z")
+    tba_pts = tba.to_pointcloud(data_column_name="z", subsample=3000, random_state=42)
+    ref_pts = ref.to_pointcloud(data_column_name="z", subsample=3000, random_state=42)
 
     # Raster-Point
     fit_args_rst_pts = dict(reference_elev=ref, to_be_aligned_elev=tba_pts, inlier_mask=inlier_mask)
@@ -117,8 +117,9 @@ class TestBiasCorr:
         with pytest.raises(
             TypeError,
             match=re.escape(
-                "Argument `fit_func` must be a function (callable) or the string '{}', "
-                "got <class 'str'>.".format("', '".join(biascorr.fit_workflows.keys()))
+                "Argument `fit_func` must be a function (callable) or the string '{}', got <class 'str'>.".format(
+                    "', '".join(biascorr.fit_workflows.keys())
+                )
             ),
         ):
             biascorr.BiasCorr(fit_func="yay")  # type: ignore
@@ -146,24 +147,21 @@ class TestBiasCorr:
         with pytest.raises(
             TypeError,
             match=re.escape(
-                "Argument `bin_sizes` must be an integer, or a dictionary of integers or iterables, "
-                "got <class 'dict'>."
+                "Argument `bin_sizes` must be an integer, or a dictionary of integers or iterables, got <class 'dict'>."
             ),
         ):
             biascorr.BiasCorr(fit_or_bin="bin", bin_sizes={"a": 1.5})  # type: ignore
 
         # For bin statistic
         with pytest.raises(
-            TypeError, match=re.escape("Argument `bin_statistic` must be a function (callable), " "got <class 'str'>.")
+            TypeError, match=re.escape("Argument `bin_statistic` must be a function (callable), got <class 'str'>.")
         ):
             biascorr.BiasCorr(fit_or_bin="bin", bin_statistic="count")  # type: ignore
 
         # For bin apply method
         with pytest.raises(
             TypeError,
-            match=re.escape(
-                "Argument `bin_apply_method` must be the string 'linear' or 'per_bin', " "got <class 'int'>."
-            ),
+            match=re.escape("Argument `bin_apply_method` must be the string 'linear' or 'per_bin', got <class 'int'>."),
         ):
             biascorr.BiasCorr(fit_or_bin="bin", bin_apply_method=1)  # type: ignore
 
@@ -173,7 +171,7 @@ class TestBiasCorr:
         fit_args = self.fit_args_rst_rst.copy()
         with pytest.raises(
             ValueError,
-            match=re.escape("A number of 1 variable(s) has to be provided through the argument 'bias_vars', " "got 2."),
+            match=re.escape("A number of 1 variable(s) has to be provided through the argument 'bias_vars', got 2."),
         ):
             bias_vars_dict = {"elevation": self.ref, "slope": xdem.terrain.slope(self.ref)}
             bcorr1d = biascorr.BiasCorr(bias_var_names=["elevation"])
@@ -181,7 +179,7 @@ class TestBiasCorr:
 
         with pytest.raises(
             ValueError,
-            match=re.escape("A number of 2 variable(s) has to be provided through the argument " "'bias_vars', got 1."),
+            match=re.escape("A number of 2 variable(s) has to be provided through the argument 'bias_vars', got 1."),
         ):
             bias_vars_dict = {"elevation": self.ref}
             bcorr2d = biascorr.BiasCorr(bias_var_names=["elevation", "slope"])
@@ -191,7 +189,7 @@ class TestBiasCorr:
         with pytest.raises(
             ValueError,
             match=re.escape(
-                "The keys of `bias_vars` do not match the `bias_var_names` defined during " "instantiation: ['ncc']."
+                "The keys of `bias_vars` do not match the `bias_var_names` defined during instantiation: ['ncc']."
             ),
         ):
             bcorr1d2 = biascorr.BiasCorr(bias_var_names=["ncc"])
@@ -356,9 +354,9 @@ class TestBiasCorr:
         elev_fit_args.update({"bias_vars": bias_vars_dict})
 
         # To speed up the tests, pass niter to basinhopping through "nfreq_sumsin"
-        # Also fix random state for basinhopping
+        # Keep one frequency here; model order selection is covered in test_fit
         if fit_func == "nfreq_sumsin":
-            elev_fit_args.update({"niter": 1})
+            elev_fit_args.update({"niter": 1, "max_nb_frequency": 1})
 
         # Run with input parameter, and using only 100 subsamples for speed
         bcorr.fit(**elev_fit_args, subsample=1000, random_state=42)
@@ -456,11 +454,11 @@ class TestBiasCorr:
             plt.show()
 
             dirbias = biascorr.DirectionalBias(angle=angle, fit_or_bin="bin", bin_sizes=10000)
-            dirbias.fit(reference_elev=self.ref, to_be_aligned_elev=bias_dem)
-            xdem.spatialstats.plot_1d_binning(
-                df=dirbias.meta["outputs"]["fitorbin"]["bin_dataframe"],
-                var_name="angle",
-                statistic_name="nanmedian",
+            dirbias.fit(reference_elev=self.ref, to_be_aligned_elev=bias_dem, subsample=10000, random_state=42)
+            gu.stats.plot_grouped_stats(
+                table=dirbias.meta["outputs"]["fitorbin"]["bin_dataframe"],
+                value="bias",
+                statistic="nanmedian",
                 min_count=0,
             )
             plt.show()
@@ -635,8 +633,12 @@ class TestBiasCorr:
 
         # Check high-order parameters are the same within 10%
         bin_df = tb.meta["outputs"]["fitorbin"]["bin_dataframe"]
-        assert [interval.left for interval in bin_df["max_curvature"].values] == pytest.approx(list(bin_edges[:-1]))
-        assert [interval.right for interval in bin_df["max_curvature"].values] == pytest.approx(list(bin_edges[1:]))
+        assert [interval.left for interval in bin_df.index.get_level_values("max_curvature")] == pytest.approx(
+            list(bin_edges[:-1])
+        )
+        assert [interval.right for interval in bin_df.index.get_level_values("max_curvature")] == pytest.approx(
+            list(bin_edges[1:])
+        )
         # assert np.allclose(bin_df["nanmedian"], bias_per_bin, rtol=0.1)
 
         # Run apply and check that 99% of the variance was corrected
