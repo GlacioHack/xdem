@@ -1531,9 +1531,6 @@ class TestAffineCoreg:
                 matrix = invert_matrix(matrix)
             tr = coreg.translations_rotations_from_matrix(matrix)
 
-            print(pair[0])
-            print(np.asarray(tr))
-
             if baseline is None:
                 baseline = np.asarray(tr)
             else:
