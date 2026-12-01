@@ -713,61 +713,6 @@ def performance_change_markdown(baseline_result: Any, current_result: Any) -> st
     return "\n".join(lines) + "\n"
 
 
-def _plot_time_relative_to_gdal(
-    records: list[ComparisonMeasurement],
-    output: Path,
-) -> None:
-    """Compare elapsed execution-mode time with the GDAL CLI on the largest shared dem."""
-
-    # Import plotting only for an explicit rendering command
-    import matplotlib.pyplot as plt
-
-    comparisons = _gdal_comparisons()
-    execution_modes = ("In memory", "Dask", "Multiprocessing")
-    bar_width = 0.24
-    positions = list(range(len(comparisons)))
-    figure, axis = plt.subplots(figsize=(9, 4.8), layout="constrained")
-
-    for execution_mode_index, execution_mode in enumerate(execution_modes):
-        ratios = []
-        for comparison in comparisons:
-            parameter = _largest_shared_parameter(comparison, records)
-            gdal_time = _measurement_at(records, comparison.slug, GDAL_CLI_LABEL, parameter).end_to_end_time_s
-            execution_mode_time = _measurement_at(
-                records,
-                comparison.slug,
-                execution_mode,
-                parameter,
-            ).end_to_end_time_s
-            ratios.append(execution_mode_time / gdal_time)
-
-        # Group execution modes around each operation so their GDAL CLI ratio is easy to compare
-        offset = (execution_mode_index - 1) * bar_width
-        bars = axis.bar(
-            [position + offset for position in positions],
-            ratios,
-            width=bar_width,
-            label=execution_mode,
-            color=SERIES_COLORS[execution_mode],
-        )
-        axis.bar_label(bars, fmt="%.1f×", padding=3, fontsize=8)
-
-    # The GDAL CLI equals one by definition and remains visible when every execution mode is slower
-    axis.axhline(
-        1.0,
-        color=SERIES_COLORS[GDAL_CLI_LABEL],
-        linestyle="--",
-        linewidth=1.2,
-        label=GDAL_CLI_LABEL,
-    )
-    axis.set_xticks(positions, [_documentation_operation_name(comparison) for comparison in comparisons])
-    axis.set_ylabel("Elapsed time relative to GDAL CLI")
-    axis.grid(axis="y", alpha=0.3)
-    axis.legend(ncol=4)
-    figure.savefig(output, format="svg")
-    plt.close(figure)
-
-
 def _plot_memory_increase_by_operation(
     records: list[ComparisonMeasurement],
     output: Path,
@@ -863,61 +808,6 @@ def _plot_memory_increase_by_dem_size(
     plt.close(figure)
 
 
-def _plot_time_relative_to_pdal(
-    records: list[ComparisonMeasurement],
-    output: Path,
-) -> None:
-    """Compare xDEM elapsed time with PDAL CLI on the largest shared point workload."""
-
-    # Import plotting only for an explicit rendering command
-    import matplotlib.pyplot as plt
-
-    comparisons = _pdal_comparisons()
-    execution_modes = ("Dask", "Multiprocessing")
-    bar_width = 0.32
-    positions = list(range(len(comparisons)))
-    figure, axis = plt.subplots(figsize=(7, 4.8), layout="constrained")
-
-    for execution_mode_index, execution_mode in enumerate(execution_modes):
-        ratios = []
-        for comparison in comparisons:
-            parameter = _largest_shared_parameter(comparison, records)
-            pdal_time = _measurement_at(records, comparison.slug, PDAL_CLI_LABEL, parameter).end_to_end_time_s
-            xdem_time = _measurement_at(
-                records,
-                comparison.slug,
-                execution_mode,
-                parameter,
-            ).end_to_end_time_s
-            ratios.append(xdem_time / pdal_time)
-
-        # Center both GeoUtils modes around each dem-to-point operation
-        offset = (execution_mode_index - 0.5) * bar_width
-        bars = axis.bar(
-            [position + offset for position in positions],
-            ratios,
-            width=bar_width,
-            label=execution_mode,
-            color=SERIES_COLORS[execution_mode],
-        )
-        axis.bar_label(bars, fmt="%.1f×", padding=3, fontsize=8)
-
-    # PDAL equals one by definition and gives both xDEM ratios a common reference
-    axis.axhline(
-        1.0,
-        color=SERIES_COLORS[PDAL_CLI_LABEL],
-        linestyle="--",
-        linewidth=1.2,
-        label=PDAL_CLI_LABEL,
-    )
-    axis.set_xticks(positions, [_documentation_operation_name(comparison) for comparison in comparisons])
-    axis.set_ylabel("Elapsed time relative to PDAL CLI")
-    axis.grid(axis="y", alpha=0.3)
-    axis.legend(ncol=3)
-    figure.savefig(output, format="svg")
-    plt.close(figure)
-
-
 def _result_payload(result: Any, records: list[ComparisonMeasurement]) -> dict[str, Any]:
     """Return measurements and enough run metadata to interpret them later."""
 
@@ -947,10 +837,8 @@ def render_documentation_snapshot(
     records = collect_comparison_measurements(result)
 
     # Documentation uses concise summaries while the ASV site retains every detailed panel
-    _plot_time_relative_to_gdal(records, output_directory / DOCUMENTATION_TIME_PLOT)
-    _plot_memory_increase_by_operation(records, output_directory / DOCUMENTATION_MEMORY_PLOT)
-    _plot_memory_increase_by_dem_size(records, output_directory / DOCUMENTATION_MEMORY_SCALING_PLOT)
-    _plot_time_relative_to_pdal(records, output_directory / DOCUMENTATION_PDAL_PLOT)
+    # _plot_memory_increase_by_operation(records, output_directory / DOCUMENTATION_MEMORY_PLOT)
+    # _plot_memory_increase_by_dem_size(records, output_directory / DOCUMENTATION_MEMORY_SCALING_PLOT)
     (output_directory / DOCUMENTATION_DATA).write_text(
         json.dumps(_result_payload(result, records), indent=2) + "\n",
         encoding="utf-8",

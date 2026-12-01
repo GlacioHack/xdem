@@ -3,12 +3,21 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, Literal
+from typing import Any
 
-from benchmarks.workflows.config import DEM_SIZES, RuntimeConfig, dem_size_config
+import xdem
+import xdem.examples
+from benchmarks.workflows.config import (
+    COREG_ROTATION,
+    COREG_TRANSLATION,
+    DEM_CHUNK_SIZES,
+    DEM_SIZES,
+    RuntimeConfig,
+    dem_size_config,
+)
 from benchmarks.workflows.core import Case, Operation, comparison, execution_cases, parameter_config
-from benchmarks.workflows.io import tiff_block_size, write_constant_dem
-from xdem.coreg import CPD, ICP, LZD, DhMinimize, NuthKaab, VerticalShift
+from benchmarks.workflows.io import write_constant_dem, write_transformed_dem
+from xdem.coreg import NuthKaab, VerticalShift
 from xdem.coreg.base import Coreg
 
 ORDER = 60
@@ -21,57 +30,80 @@ COREG_METHODS: dict[str, type[Coreg]] = {
     # "icp": ICP,
     # "cpd": CPD,
 }
-SAMPLING_STRATEGIES = (
+
+"""SAMPLING_STRATEGIES = (
     "same_xy",
     "nearest_xy",
     "independent",
-)
+)"""
+
+TRANSFORMATIONS = {1: "translation", 2: "rotation", 3: "translation + rotation"}
+transformation_note = "(1: translation, 2: rotation, 3: translation + rotation)"
+
+
+def transformation_config(parameter: int | float | None, case: Case) -> Mapping[str, Any]:
+    """Configure translation (1), rotation (2), or both (3) for the moving DEM."""
+
+    translation = COREG_TRANSLATION if parameter in (1, 3) else (0.0, 0.0, 0.0)
+    rotation = COREG_ROTATION if parameter in (2, 3) else (0.0, 0.0, 0.0)
+    return {
+        "x_offset": translation[0],
+        "y_offset": translation[1],
+        "z_offset": translation[2],
+        "x_rotation": rotation[0],
+        "y_rotation": rotation[1],
+        "z_rotation": rotation[2],
+    }
+
+
+def chunk_size(parameter: int | float | None, case: Case) -> Mapping[str, Any]:
+    """Return the chunk size configuration for the given parameter and case."""
+    assert parameter is not None
+    size = int(parameter)
+    return {"chunks": (size, size)}
 
 
 def coregistration_options(case: Case, config: RuntimeConfig) -> Mapping[str, Any]:
-    if case.coreg_method not in COREG_METHODS:
-        raise ValueError(f"Unknown coregistration method: {case.coreg_method!r}")
+    """Return the coregistration options for the given case and configuration."""
     return {"coreg_method": COREG_METHODS[case.coreg_method](), "random_state": 42}
 
 
 def prepare_coregistration(runner: Any, case: Case) -> None:
-    filename = runner.path("ref-dem.tif")
-    write_constant_dem(filename, runner.config)
-    filename = runner.path("tba-dem.tif")
-    write_constant_dem(filename, runner.config)
+    """Prepare the reference and to-be-aligned DEMs."""
+    reference = runner.path("ref-dem.tif")
+    write_constant_dem(reference, runner.config, longyearbyen=True)
+    write_transformed_dem(reference, runner.path("tba-dem.tif"), runner.config)
 
 
 def load_coregistration_inputs(runner: Any) -> tuple[Any, Any]:
-    ref = runner.make_dem(
-        "/home/mbouchet/Documents/xDem_project/new_xdem/xdem/xdem/example_data/Longyearbyen/data/DEM_2009_ref_test.tif"
-    )
-    tba = runner.make_dem(
-        "/home/mbouchet/Documents/xDem_project/new_xdem/xdem/xdem/example_data/Longyearbyen/data/DEM_1990_test.tif"
-    )
+    """Load and return the reference and to-be-aligned DEMs."""
+    ref = runner.make_dem(runner.path("ref-dem.tif"))
+    tba = runner.make_dem(runner.path("tba-dem.tif"))
     return (ref.dem, tba.dem) if runner.backend == "dask" else (ref, tba)
 
 
-def run_coreg_fit(runner: Any, case: Case) -> float:
+def run_coreg_fit(runner: Any, case: Case) -> None:
+    """Run the coregistration fit."""
     ref, tba = load_coregistration_inputs(runner)
     options = coregistration_options(case, runner.config)
-    mp_config = runner._multiproc_config() if runner.backend == "multiprocessing" else None
     coreg = options["coreg_method"]
     if runner.backend == "dask":
-        fitted = coreg.fit(ref, tba, random_state=options["random_state"])
+        coreg.fit(ref, tba, random_state=options["random_state"])
     else:
-        fitted = coreg.fit(ref, tba, random_state=options["random_state"], mp_config=mp_config)
-    return float(fitted.to_matrix()[2, 3])
+        coreg.fit(ref, tba, random_state=options["random_state"])
 
 
 def prepare_coreg_apply(runner: Any, case: Case) -> None:
+    """Prepare the coregistration fit for later application."""
     prepare_coregistration(runner, case)
-    ref, tba = load_coregistration_inputs(runner)
     options = coregistration_options(case, runner.config)
+    ref = xdem.DEM(runner.path("ref-dem.tif"))
+    tba = xdem.DEM(runner.path("tba-dem.tif"))
     runner.coreg_fitted = options["coreg_method"].fit(ref, tba, random_state=options["random_state"])
 
 
 def run_coreg_apply(runner: Any, case: Case) -> float:
-    """Apply the prepared transform and materialize the resulting DEM."""
+    """Apply the prepared transform and compute the result."""
     _, tba = load_coregistration_inputs(runner)
     return runner._compute_dem(runner.coreg_fitted.apply(tba))
 
@@ -110,6 +142,8 @@ CASES = tuple(
     )
 )
 
+CHUNK_CASES = tuple(case for case in CASES if case.coreg_method == "nuth_kaab" and case.execution == "dask")
+
 BENCHMARKS = (
     *(
         parameter_config(
@@ -123,6 +157,31 @@ BENCHMARKS = (
         )
         for operation in OPERATIONS
     ),
+    *(
+        parameter_config(
+            "transformation",
+            tuple(TRANSFORMATIONS),
+            operation,
+            CASES,
+            transformation_config,
+            parameter_label=f"Transformation {transformation_note}",
+            parameter_title="transformation",
+        )
+        for operation in OPERATIONS
+    ),
+)
+
+CHUNK_BENCHMARKS = tuple(
+    parameter_config(
+        "chunk_size",
+        DEM_CHUNK_SIZES,
+        operation,
+        CHUNK_CASES,
+        chunk_size,
+        parameter_label="Size of chunks (pixels per side)",
+        parameter_title="Chunk size",
+    )
+    for operation in OPERATIONS
 )
 
 COMPARISONS = (
@@ -131,7 +190,7 @@ COMPARISONS = (
             benchmark,
             by="coreg_method",
             cases=tuple(case for case in CASES if case.execution == execution),
-            slug=f"{benchmark.operation.name.replace('_', '-')}-{execution}-methods-dem-size",
+            slug=f"{benchmark.operation.name.replace('_', '-')}-{execution}-methods-{benchmark.parameter_name.replace('_', '-')}",
         )
         for benchmark in BENCHMARKS
         for execution in ("inmem", "dask")
@@ -141,9 +200,12 @@ COMPARISONS = (
             benchmark,
             by="execution",
             cases=tuple(case for case in CASES if case.coreg_method == method),
-            slug=f"{benchmark.operation.name.replace('_', '-')}-{method.replace('_', '-')}-dem-size",
+            slug=f"{benchmark.operation.name.replace('_', '-')}-{method.replace('_', '-')}-{benchmark.parameter_name.replace('_', '-')}",
         )
         for benchmark in BENCHMARKS
         for method in COREG_METHODS
     ),
+    *(comparison(benchmark, by="execution", summary=False) for benchmark in CHUNK_BENCHMARKS),
 )
+
+BENCHMARKS = (*BENCHMARKS, *CHUNK_BENCHMARKS)

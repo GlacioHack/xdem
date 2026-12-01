@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields, replace
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from benchmarks.workflows.core import Case
@@ -23,6 +23,8 @@ DEFAULT_GDAL_CACHEMAX_MB = 64
 DEFAULT_PROFILE_INTERVAL = 0.05
 DEFAULT_DEM_VALUE = 1.0
 DEFAULT_POINT_COUNT = 2_048
+COREG_TRANSLATION = (1.0, -2.0, 10)
+COREG_ROTATION = (0.1, 0.2, 0.3)
 
 # Values for variable inputs
 DEM_SIZES = (2_000, 4_000)
@@ -63,6 +65,12 @@ class RuntimeConfig:
     gdal_cachemax_mb: int = DEFAULT_GDAL_CACHEMAX_MB
     profile_interval: float = DEFAULT_PROFILE_INTERVAL
     dem_value: float = DEFAULT_DEM_VALUE
+    x_offset: float = 0.0
+    y_offset: float = 0.0
+    z_offset: float = 0.0
+    x_rotation: float = 0.0
+    y_rotation: float = 0.0
+    z_rotation: float = 0.0
     directory: str | None = None
     workload: Mapping[str, Any] = field(default_factory=dict)
 
