@@ -57,19 +57,22 @@ def transformation_config(parameter: int | float | None, case: Case) -> Mapping[
 
 
 def chunk_size(parameter: int | float | None, case: Case) -> Mapping[str, Any]:
-    """Return the chunk size configuration for the given parameter and case."""
+    """Return the chunk size for a translation + rotation transformation."""
+
     assert parameter is not None
     size = int(parameter)
-    return {"chunks": (size, size)}
+    return {**transformation_config(3, case), "chunks": (size, size)}
 
 
 def coregistration_options(case: Case, config: RuntimeConfig) -> Mapping[str, Any]:
     """Return the coregistration options for the given case and configuration."""
+
     return {"coreg_method": COREG_METHODS[case.coreg_method](), "random_state": 42}
 
 
 def prepare_coregistration(runner: Any, case: Case) -> None:
     """Prepare the reference and to-be-aligned DEMs."""
+
     reference = runner.path("ref-dem.tif")
     write_constant_dem(reference, runner.config, longyearbyen=True)
     write_transformed_dem(reference, runner.path("tba-dem.tif"), runner.config)
@@ -77,6 +80,7 @@ def prepare_coregistration(runner: Any, case: Case) -> None:
 
 def load_coregistration_inputs(runner: Any) -> tuple[Any, Any]:
     """Load and return the reference and to-be-aligned DEMs."""
+
     ref = runner.make_dem(runner.path("ref-dem.tif"))
     tba = runner.make_dem(runner.path("tba-dem.tif"))
     return (ref.dem, tba.dem) if runner.backend == "dask" else (ref, tba)
@@ -84,17 +88,18 @@ def load_coregistration_inputs(runner: Any) -> tuple[Any, Any]:
 
 def run_coreg_fit(runner: Any, case: Case) -> None:
     """Run the coregistration fit."""
+
     ref, tba = load_coregistration_inputs(runner)
     options = coregistration_options(case, runner.config)
     coreg = options["coreg_method"]
-    if runner.backend == "dask":
-        coreg.fit(ref, tba, random_state=options["random_state"])
-    else:
-        coreg.fit(ref, tba, random_state=options["random_state"])
+    coreg.fit(ref, tba, random_state=options["random_state"])
+
+    return 0  # TODO
 
 
 def prepare_coreg_apply(runner: Any, case: Case) -> None:
     """Prepare the coregistration fit for later application."""
+
     prepare_coregistration(runner, case)
     options = coregistration_options(case, runner.config)
     ref = xdem.DEM(runner.path("ref-dem.tif"))
@@ -104,6 +109,7 @@ def prepare_coreg_apply(runner: Any, case: Case) -> None:
 
 def run_coreg_apply(runner: Any, case: Case) -> float:
     """Apply the prepared transform and compute the result."""
+
     _, tba = load_coregistration_inputs(runner)
     return runner._compute_dem(runner.coreg_fitted.apply(tba))
 

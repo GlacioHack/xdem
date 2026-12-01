@@ -169,8 +169,6 @@ def write_constant_dem(filename: str, config: RuntimeConfig, *, longyearbyen: bo
         return
 
     height, width = config.shape
-    block_y = tiff_block_size(height, config.chunks[0])
-    block_x = tiff_block_size(width, config.chunks[1])
 
     if longyearbyen:
         import xdem.examples
@@ -180,7 +178,9 @@ def write_constant_dem(filename: str, config: RuntimeConfig, *, longyearbyen: bo
         dem.set_nodata(-99999)
         dem = dem.icrop((0, 0, width, height))
         dem.to_file(filename)
+        import sys
 
+        print(f"Size : {dem.shape}", file=sys.stderr, flush=True)
         # TODO deterministic relief
     else:
         # Use a real WGS84 extent so reprojection exercises a coordinate transform
@@ -209,7 +209,7 @@ def write_constant_dem(filename: str, config: RuntimeConfig, *, longyearbyen: bo
         ) as destination:
             # Allocate only the current storage block instead of the complete raster
             for _, window in destination.block_windows(1):
-                block = np.full((int(window.height), int(window.width)), config.raster_value, dtype=np.float32)
+                block = np.full((int(window.height), int(window.width)), config.dem_value, dtype=np.float32)
                 destination.write(block, indexes=1, window=window)
 
 
@@ -227,7 +227,13 @@ def write_transformed_dem(
     matrix = xdem.coreg.matrix_from_translations_rotations(
         t1=x_offset, t2=y_offset, t3=z_offset, alpha1=x_rotation, alpha2=y_rotation, alpha3=z_rotation, use_degrees=True
     )
+    import sys
 
+    print(
+        f"Size : {x_offset}, {y_offset}, {z_offset}, {x_rotation}, {y_rotation}, {z_rotation}",
+        file=sys.stderr,
+        flush=True,
+    )
     dem_ref = xdem.DEM(source_filename)
     dem_ref.astype("float64", inplace=True)
     dem_ref.set_nodata(np.nan)

@@ -7,7 +7,7 @@ from typing import Any
 
 import rasterio as rio
 
-from benchmarks.workflows.config import DEM_SIZES, RuntimeConfig, dem_size_config
+from benchmarks.workflows.config import DEM_CHUNK_SIZES, DEM_SIZES, RuntimeConfig, dem_size_config
 from benchmarks.workflows.core import (
     Case,
     Operation,
@@ -18,7 +18,8 @@ from benchmarks.workflows.core import (
 from benchmarks.workflows.io import write_constant_dem
 
 ORDER = 40
-TERRAIN_ATTRIBUTES = ("slope", "aspect")
+TERRAIN_ATTRIBUTES = ("slope", "aspect")  # "curvature", "tpi", "tri", "roughness", "vrm", "rugosity", "slope_2d"
+# TERRAIN_ATTRIBUTES += (["slope", "aspect"])
 SURFACE_FITS = ("Horn", "Florinsky")  #  "ZevenbergThorne",
 
 
@@ -31,11 +32,19 @@ def attributes_options(case: Case, config: RuntimeConfig) -> Mapping[str, Any]:
     return options
 
 
+def chunk_size(parameter: int | float | None, case: Case) -> Mapping[str, Any]:
+    """Return the chunk size configuration for the given parameter and case."""
+
+    assert parameter is not None
+    size = int(parameter)
+    return {"chunks": (size, size)}
+
+
 def prepare_attributes(runner: Any, case: Case) -> None:
     """Prepare the DEM."""
 
     filename = runner.path("source-dem.tif")
-    write_constant_dem(filename, runner.config)
+    write_constant_dem(filename, runner.config, longyearbyen=True)
 
 
 def run_attributes(runner: Any, case: Case) -> float:
@@ -99,6 +108,8 @@ NUMBA_CASES = tuple(
     )
 )
 
+CHUNK_CASES = tuple(case for case in CASES if case.execution in ("dask", "multiprocessing"))
+
 BENCHMARKS = (
     parameter_config(
         "dem_size",
@@ -120,6 +131,19 @@ BENCHMARKS = (
         parameter_title="DEM size",
     ),
 )
+
+CHUNK_BENCHMARK = parameter_config(
+    "chunk_size",
+    DEM_CHUNK_SIZES,
+    ATTRIBUTES,
+    CHUNK_CASES,
+    chunk_size,
+    parameter_label="Size of chunks (pixels per side)",
+    parameter_title="Chunk size",
+)
+
+
+BENCHMARKS = (*BENCHMARKS, CHUNK_BENCHMARK)
 
 COMPARISONS = (
     *(
@@ -171,5 +195,15 @@ COMPARISONS = (
         )
         for attribute in TERRAIN_ATTRIBUTES
         for execution in ("inmem", "dask", "multiprocessing")
+    ),
+    *(
+        comparison(
+            CHUNK_BENCHMARK,
+            by="execution",
+            cases=tuple(case for case in CHUNK_CASES if case.terrain_attribute == attribute),
+            slug=f"attributes-{attribute}-chunk-size",
+            summary=False,
+        )
+        for attribute in TERRAIN_ATTRIBUTES
     ),
 )
