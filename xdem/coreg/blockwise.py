@@ -51,6 +51,7 @@ from xdem._misc import import_optional
 from xdem._typing import MArrayf, NDArrayf
 from xdem.coreg.affine import NuthKaab
 from xdem.coreg.base import BlockOutputDict, Coreg
+from xdem.coreg.pipeline import CoregPipeline
 
 
 class InBlockwiseDict(TypedDict, total=False):
@@ -99,6 +100,8 @@ class BlockwiseCoreg:
             raise ValueError(
                 "The 'step' argument must be an instantiated Coreg subclass. Hint: write e.g. ICP() instead of ICP"
             )
+        if isinstance(step, CoregPipeline):
+            raise ValueError("The 'step' argument must be a single affine coregistration method, not a pipeline.")
         if not step.is_affine:
             raise ValueError("The blockwise coregistration only supports affine coregistration methods.")
 

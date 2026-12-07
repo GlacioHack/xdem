@@ -36,12 +36,12 @@ def step() -> Coreg:
 
 @pytest.fixture
 def mp_config(tmp_path: Path) -> MultiprocConfig:
-    return MultiprocConfig(chunks=25, outfile=tmp_path / "aligned_dem.tif")
+    return MultiprocConfig(chunks=30, outfile=tmp_path / "aligned_dem.tif")
 
 
 @pytest.fixture
 def blockwise_coreg(step, mp_config) -> BlockwiseCoreg:
-    return xdem.coreg.BlockwiseCoreg(step=step, mp_config=mp_config, block_size_fit=25, block_size_apply=25)
+    return xdem.coreg.BlockwiseCoreg(step=step, mp_config=mp_config, block_size_fit=30, block_size_apply=30)
 
 
 class TestBlockwiseCoreg:
@@ -49,14 +49,14 @@ class TestBlockwiseCoreg:
 
     def test_init_with_valid_parameters(self, mp_config, step, tmp_path) -> None:
         """Test initialization with valid multiprocessing config only."""
-        coreg_obj = xdem.coreg.BlockwiseCoreg(step=step, mp_config=mp_config, block_size_fit=25, block_size_apply=25)
+        coreg_obj = xdem.coreg.BlockwiseCoreg(step=step, mp_config=mp_config, block_size_fit=30, block_size_apply=30)
         assert coreg_obj.procstep is step
         assert coreg_obj.parent_path == tmp_path
-        assert coreg_obj.block_size_apply == 25
-        assert coreg_obj.block_size_fit == 25
+        assert coreg_obj.block_size_apply == 30
+        assert coreg_obj.block_size_fit == 30
         assert coreg_obj.apply_z_correction is False
         assert coreg_obj.output_path_aligned == tmp_path / "aligned_dem.tif"
-        assert coreg_obj.meta == {"inputs": {"block_size_fit": 25, "block_size_apply": 25}}
+        assert coreg_obj.meta == {"inputs": {"block_size_fit": 30, "block_size_apply": 30}}
 
     def test_info(self, blockwise_coreg, example_data, capsys) -> None:
         """Test info before and after fit and apply."""
@@ -65,8 +65,8 @@ class TestBlockwiseCoreg:
         infos_before_fit = blockwise_coreg.info(as_str=True)
         assert capsys.readouterr().out == ""
         assert "Blockwise information" in infos_before_fit
-        assert "Block size fit:       25" in infos_before_fit
-        assert "Block size apply:     25" in infos_before_fit
+        assert "Block size fit:       30" in infos_before_fit
+        assert "Block size apply:     30" in infos_before_fit
         assert "Generic coregistration information" in infos_before_fit
         assert "Method:       NuthKaab" in infos_before_fit
         assert "\n".join(infos_before_fit.split("\n")[3:]) == blockwise_coreg.procstep.info(as_str=True)
@@ -142,6 +142,13 @@ class TestBlockwiseCoreg:
         block_0_1_index = next(i for i, line in enumerate(simulated_info_lines) if line.strip() == "Block (0, 1)")
         assert "Center: (60.0, 80.0)" in " ".join(simulated_info_lines[block_0_1_index + 1].split())
         assert "Iterative" == simulated_info_lines[block_0_1_index + 2].split()[0]
+
+    def test_init_raises_if_step_is_coreg_pipeline(self, mp_config, step) -> None:
+        """Test error is raised when the coregistration step is a pipeline."""
+        with pytest.raises(
+            ValueError, match="The 'step' argument must be a single affine coregistration method, not a pipeline."
+        ):
+            xdem.coreg.BlockwiseCoreg(step=step + xdem.coreg.NuthKaab(), mp_config=mp_config)
 
     def test_init_raises_if_both_mp_config_and_parent_path_are_provided(self, mp_config, step, tmp_path) -> None:
         """Test error is raised when both 'mp_config' and 'parent_path' are set."""
