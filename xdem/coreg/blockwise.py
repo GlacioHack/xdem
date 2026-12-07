@@ -29,7 +29,6 @@ import warnings
 from pathlib import Path
 from typing import (
     Literal,
-    TypedDict,
     overload,
 )
 
@@ -50,21 +49,8 @@ from geoutils.raster.array import get_array_and_mask
 from xdem._misc import import_optional
 from xdem._typing import MArrayf, NDArrayf
 from xdem.coreg.affine import NuthKaab
-from xdem.coreg.base import BlockOutputDict, Coreg
+from xdem.coreg.base import BlockOutputDict, Coreg, CoregDict
 from xdem.coreg.pipeline import CoregPipeline
-
-
-class InBlockwiseDict(TypedDict, total=False):
-    """Information about the blocks used for the fit in the Blockwise."""
-
-    block_size_fit: int
-    block_size_apply: int
-
-
-class BlockwiseMetaDict(TypedDict):
-    """Configuration owned by the blockwise orchestrator."""
-
-    inputs: InBlockwiseDict
 
 
 class BlockwiseCoreg:
@@ -132,10 +118,19 @@ class BlockwiseCoreg:
 
         self.output_path_aligned = self.parent_path / self.mp_config.outfile
 
-        self.meta: BlockwiseMetaDict = {
-            "inputs": {"block_size_fit": self.block_size_fit, "block_size_apply": self.block_size_apply}
+        self._meta: CoregDict = {
+            "inputs": {
+                "blockwise": {"block_size_fit": self.block_size_fit, "block_size_apply": self.block_size_apply},
+                "steps": [self.procstep.meta["inputs"]],
+            },
+            "outputs": {"steps": []},
         }
         self.shape_tiling_grid = (0, 0, 0)
+
+    @property
+    def meta(self) -> CoregDict:
+        """Metadata of the blockwise coregistration."""
+        return self._meta
 
     @staticmethod
     def _coreg_wrapper(
@@ -211,6 +206,7 @@ class BlockwiseCoreg:
         rows_cols = list(itertools.product(range(self.shape_tiling_grid[0]), range(self.shape_tiling_grid[1])))
         blocks: list[BlockOutputDict] = []
         self.procstep.meta["outputs"] = {"blocks": blocks}
+        self._meta["outputs"]["steps"] = [self.procstep.meta["outputs"]]
 
         self.x_coords = []  # type: ignore
         self.y_coords = []  # type: ignore

@@ -56,7 +56,11 @@ class TestBlockwiseCoreg:
         assert coreg_obj.block_size_fit == 30
         assert coreg_obj.apply_z_correction is False
         assert coreg_obj.output_path_aligned == tmp_path / "aligned_dem.tif"
-        assert coreg_obj.meta == {"inputs": {"block_size_fit": 30, "block_size_apply": 30}}
+        assert coreg_obj.meta["inputs"]["blockwise"] == {"block_size_fit": 30, "block_size_apply": 30}
+        assert len(coreg_obj.meta["inputs"]["steps"]) == 1
+        assert coreg_obj.meta["inputs"]["steps"][0] is step.meta["inputs"]
+        assert coreg_obj.meta["outputs"]["steps"] == []
+        assert "blocks" not in coreg_obj.meta["outputs"]
 
     def test_info(self, blockwise_coreg, example_data, capsys) -> None:
         """Test info before and after fit and apply."""
@@ -74,6 +78,14 @@ class TestBlockwiseCoreg:
         # Test info after the fit
         ref, tba, mask = example_data
         blockwise_coreg.fit(ref, tba, mask)
+        assert len(blockwise_coreg._meta["outputs"]["steps"]) == 1
+        assert blockwise_coreg._meta["outputs"]["steps"][0] is blockwise_coreg.procstep.meta["outputs"]
+        assert "blocks" not in blockwise_coreg._meta["outputs"]
+        assert (
+            blockwise_coreg._meta["outputs"]["steps"][0]["blocks"] is blockwise_coreg.procstep.meta["outputs"]["blocks"]
+        )
+        rows, cols, _ = blockwise_coreg.shape_tiling_grid
+        assert len(blockwise_coreg._meta["outputs"]["steps"][0]["blocks"]) == rows * cols
         infos_fit = blockwise_coreg.info(as_str=True)
 
         infos_before_fit_lines = infos_before_fit.split("\n")
@@ -97,28 +109,29 @@ class TestBlockwiseCoreg:
         assert infos_fit_lines == info_after_apply_lines
 
         # Test blocks info with simulated meta
-        blockwise_coreg.procstep.meta["outputs"] = {
-            "blocks": [
-                {
-                    "index": (0, 0),
-                    "center": (20.0, 40.0),
-                    "outputs": {
-                        "affine": {"shift_x": 1.0, "shift_y": -2.0, "shift_z": 0.0004},
-                        "random": {"subsample_final": 100},
-                        "iterative": {"last_iteration": 3},
-                    },
+        blockwise_coreg.procstep.meta["outputs"]["blocks"] = [
+            {
+                "index": (0, 0),
+                "center": (20.0, 40.0),
+                "outputs": {
+                    "affine": {"shift_x": 1.0, "shift_y": -2.0, "shift_z": 0.0004},
+                    "random": {"subsample_final": 100},
+                    "iterative": {"last_iteration": 3},
                 },
-                {
-                    "index": (0, 1),
-                    "center": (60.0, 80.0),
-                    "outputs": {
-                        "affine": {"shift_x": 1.234567, "shift_y": 1.234567, "shift_z": np.nan},
-                        "random": {"subsample_final": 80},
-                        "iterative": {"last_iteration": 4},
-                    },
+            },
+            {
+                "index": (0, 1),
+                "center": (60.0, 80.0),
+                "outputs": {
+                    "affine": {"shift_x": 1.234567, "shift_y": 1.234567, "shift_z": np.nan},
+                    "random": {"subsample_final": 80},
+                    "iterative": {"last_iteration": 4},
                 },
-            ]
-        }
+            },
+        ]
+        assert len(blockwise_coreg.meta["outputs"]["steps"][0]["blocks"]) == 2
+        assert blockwise_coreg.meta["outputs"]["steps"][0] is blockwise_coreg.procstep.meta["outputs"]
+        assert "blocks" not in blockwise_coreg.meta["outputs"]
 
         simulated_info = blockwise_coreg.info(as_str=True)
         simulated_info_lines = simulated_info.split("\n")

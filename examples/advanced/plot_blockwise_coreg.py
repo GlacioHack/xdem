@@ -83,7 +83,7 @@ matrix_x = np.full((rows, cols), np.nan)
 matrix_y = np.full((rows, cols), np.nan)
 matrix_z = np.full((rows, cols), np.nan)
 
-for block in blockwise.procstep.meta["outputs"]["blocks"]:
+for block in blockwise.meta["outputs"]["steps"][0]["blocks"]:
     row, col = block["index"]
     shifts = block["outputs"]["affine"]
     matrix_x[row, col] = shifts.get("shift_x", np.nan)

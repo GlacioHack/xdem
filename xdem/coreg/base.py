@@ -1158,6 +1158,13 @@ class InAffineDict(TypedDict, total=False):
     anisotropic: Literal["xy_vs_z", "per_axis"] | None
 
 
+class InBlockwiseDict(TypedDict, total=False):
+    """Block sizes used for blockwise coregistration."""
+
+    block_size_fit: int
+    block_size_apply: int
+
+
 class BlockOutputDict(TypedDict):
     """Fit location and outputs of one block."""
 
@@ -1172,6 +1179,7 @@ class InputCoregDict(TypedDict, total=False):
     iterative: InIterativeDict
     specific: InSpecificDict
     affine: InAffineDict
+    blockwise: InBlockwiseDict
     steps: list[InputCoregDict]  # recursive inputs for pipeline
 
 
@@ -1209,11 +1217,6 @@ class CoregDict(TypedDict, total=False):
     # For a classic coregistration
     inputs: InputCoregDict
     outputs: OutputCoregDict
-
-    # For pipelines and blocks
-    # TODO: Move out to separate TypedDict?
-    steps: list[Any]
-    pipeline: list[Any]
 
 
 CoregType = TypeVar("CoregType", bound="Coreg")
@@ -1256,7 +1259,7 @@ class Coreg:
 
             # First, we get the typed dictionary keys ("random", "fitorbin", etc),
             # this is a typing class so requires to get its keys in __annotations__
-            list_input_levels = [key for key in InputCoregDict.__annotations__ if key != "steps"]
+            list_input_levels = [key for key in InputCoregDict.__annotations__ if key not in ("steps", "blockwise")]
             # Then the list of keys per level, getting the nested class value for each key (via __forward_arg__)
             keys_per_level = [
                 list(globals()[InputCoregDict.__annotations__[lv].__forward_arg__].__annotations__.keys())

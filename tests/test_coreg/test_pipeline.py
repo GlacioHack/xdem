@@ -60,12 +60,18 @@ class TestCoregPipeline(_CoregPipelineInputs):
         pipeline.pipeline[0]._meta["outputs"]["affine"] = {"shift_z": 1}
 
         pipeline_copy = pipeline.copy()
+        assert pipeline.meta["inputs"]["steps"][0] is pipeline.pipeline[0].meta["inputs"]
+        assert pipeline.meta["outputs"]["steps"][0] is pipeline.pipeline[0].meta["outputs"]
+        assert pipeline_copy.meta["outputs"]["steps"][0] is pipeline_copy.pipeline[0].meta["outputs"]
 
         # Add some more .metadata after copying (this should not be transferred)
         pipeline_copy.pipeline[0]._meta["outputs"]["affine"].update({"shift_y": 0.5 * 30})
 
         assert pipeline.pipeline[0].meta != pipeline_copy.pipeline[0].meta
         assert pipeline_copy.pipeline[0]._meta["outputs"]["affine"]["shift_z"]
+        pipeline_copy.pipeline[0].meta["outputs"] = {"affine": {"shift_z": 2}}
+        assert pipeline_copy.meta["outputs"]["steps"][0] is pipeline_copy.pipeline[0].meta["outputs"]
+        assert pipeline.meta["outputs"]["steps"][0]["affine"]["shift_z"] == 1
 
     def test_pipeline(self) -> None:
         """Checks that a fitted pipeline preserves the grid shape and combines affine shifts."""
@@ -73,6 +79,9 @@ class TestCoregPipeline(_CoregPipelineInputs):
         # Create a pipeline from two coreg methods.
         pipeline = coreg.CoregPipeline([coreg.VerticalShift(), coreg.NuthKaab()])
         pipeline.fit(**self.fit_params, subsample=5000, random_state=42)
+        assert all(
+            pipeline.meta["outputs"]["steps"][i] is step.meta["outputs"] for i, step in enumerate(pipeline.pipeline)
+        )
 
         aligned_dem, _ = pipeline.apply(self.tba.data, transform=self.ref.transform, crs=self.ref.crs)
 
