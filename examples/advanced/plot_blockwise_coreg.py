@@ -60,9 +60,11 @@ blockwise = xdem.coreg.BlockwiseCoreg(
 )
 
 # %%
-# Coregistration is performed with the ``.fit()`` method.
+# Coregistration is performed with the ``.fit()`` method. The ``.info()`` method summarizes the
+# fitted coregistration, including the results for each block.
 
 blockwise.fit(reference_dem, dem_to_be_aligned, inlier_mask)
+blockwise.info()
 blockwise.apply(dem_to_be_aligned)
 
 # Close workers after fitting and applying the correction
@@ -81,11 +83,12 @@ matrix_x = np.full((rows, cols), np.nan)
 matrix_y = np.full((rows, cols), np.nan)
 matrix_z = np.full((rows, cols), np.nan)
 
-for key, value in blockwise.meta["outputs"].items():
-    row, col = map(int, key.split("_"))
-    matrix_x[row, col] = value["shift_x"]
-    matrix_y[row, col] = value["shift_y"]
-    matrix_z[row, col] = value["shift_z"]
+for block in blockwise.meta["outputs"]["steps"][0]["blocks"]:
+    row, col = block["index"]
+    shifts = block["outputs"]["affine"]
+    matrix_x[row, col] = shifts.get("shift_x", np.nan)
+    matrix_y[row, col] = shifts.get("shift_y", np.nan)
+    matrix_z[row, col] = shifts.get("shift_z", np.nan)
 
 
 def plot_heatmap(matrix, title, cmap, ax):

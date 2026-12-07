@@ -36,12 +36,12 @@ def step() -> Coreg:
 
 @pytest.fixture
 def mp_config(tmp_path: Path) -> MultiprocConfig:
-    return MultiprocConfig(chunks=25, outfile=tmp_path / "aligned_dem.tif")
+    return MultiprocConfig(chunks=30, outfile=tmp_path / "aligned_dem.tif")
 
 
 @pytest.fixture
 def blockwise_coreg(step, mp_config) -> BlockwiseCoreg:
-    return xdem.coreg.BlockwiseCoreg(step=step, mp_config=mp_config, block_size_fit=25, block_size_apply=25)
+    return xdem.coreg.BlockwiseCoreg(step=step, mp_config=mp_config, block_size_fit=30, block_size_apply=30)
 
 
 class TestBlockwiseCoreg:
@@ -49,12 +49,119 @@ class TestBlockwiseCoreg:
 
     def test_init_with_valid_parameters(self, mp_config, step, tmp_path) -> None:
         """Test initialization with valid multiprocessing config only."""
-        coreg_obj = xdem.coreg.BlockwiseCoreg(step=step, mp_config=mp_config, block_size_fit=25, block_size_apply=25)
-        assert coreg_obj.block_size_apply == 25
-        assert coreg_obj.block_size_fit == 25
+        coreg_obj = xdem.coreg.BlockwiseCoreg(step=step, mp_config=mp_config, block_size_fit=30, block_size_apply=30)
+        assert coreg_obj.procstep is step
+        assert coreg_obj.parent_path == tmp_path
+        assert coreg_obj.block_size_apply == 30
+        assert coreg_obj.block_size_fit == 30
         assert coreg_obj.apply_z_correction is False
         assert coreg_obj.output_path_aligned == tmp_path / "aligned_dem.tif"
-        assert coreg_obj.meta == {"inputs": {}, "outputs": {}}
+        assert coreg_obj.meta["inputs"]["blockwise"] == {"block_size_fit": 30, "block_size_apply": 30}
+        assert len(coreg_obj.meta["inputs"]["steps"]) == 1
+        assert coreg_obj.meta["inputs"]["steps"][0] is step.meta["inputs"]
+        assert coreg_obj.meta["outputs"]["steps"] == []
+        assert "blocks" not in coreg_obj.meta["outputs"]
+
+    def test_info(self, blockwise_coreg, example_data, capsys) -> None:
+        """Test info before and after fit and apply."""
+
+        # Test info before the fit
+        infos_before_fit = blockwise_coreg.info(as_str=True)
+        assert capsys.readouterr().out == ""
+        assert "Blockwise information" in infos_before_fit
+        assert "Block size fit:       30" in infos_before_fit
+        assert "Block size apply:     30" in infos_before_fit
+        assert "Generic coregistration information" in infos_before_fit
+        assert "Method:       NuthKaab" in infos_before_fit
+        assert "\n".join(infos_before_fit.split("\n")[3:]) == blockwise_coreg.procstep.info(as_str=True)
+
+        # Test info after the fit
+        ref, tba, mask = example_data
+        blockwise_coreg.fit(ref, tba, mask)
+        assert len(blockwise_coreg._meta["outputs"]["steps"]) == 1
+        assert blockwise_coreg._meta["outputs"]["steps"][0] is blockwise_coreg.procstep.meta["outputs"]
+        assert "blocks" not in blockwise_coreg._meta["outputs"]
+        assert (
+            blockwise_coreg._meta["outputs"]["steps"][0]["blocks"] is blockwise_coreg.procstep.meta["outputs"]["blocks"]
+        )
+        rows, cols, _ = blockwise_coreg.shape_tiling_grid
+        assert len(blockwise_coreg._meta["outputs"]["steps"][0]["blocks"]) == rows * cols
+        infos_fit = blockwise_coreg.info(as_str=True)
+
+        infos_before_fit_lines = infos_before_fit.split("\n")
+        infos_fit_lines = infos_fit.split("\n")
+        fit_called_index = infos_before_fit_lines.index("  Fit called?   False ")
+        assert infos_before_fit_lines[fit_called_index] == "  Fit called?   False "
+        assert infos_fit_lines[fit_called_index] == "  Fit called?   True "
+
+        before = infos_before_fit_lines[:-2]
+        after = infos_fit_lines[: len(infos_before_fit_lines) - 2]
+        before.pop(fit_called_index)
+        after.pop(fit_called_index)
+        assert before == after
+
+        # Test info after the apply
+        blockwise_coreg.apply(tba)
+        info_after_apply = blockwise_coreg.info(as_str=True)
+        info_after_apply_lines = info_after_apply.split("\n")
+        infos_fit_lines.pop(fit_called_index)
+        info_after_apply_lines.pop(fit_called_index)
+        assert infos_fit_lines == info_after_apply_lines
+
+        # Test blocks info with simulated meta
+        blockwise_coreg.procstep.meta["outputs"]["blocks"] = [
+            {
+                "index": (0, 0),
+                "center": (20.0, 40.0),
+                "outputs": {
+                    "affine": {"shift_x": 1.0, "shift_y": -2.0, "shift_z": 0.0004},
+                    "random": {"subsample_final": 100},
+                    "iterative": {"last_iteration": 3},
+                },
+            },
+            {
+                "index": (0, 1),
+                "center": (60.0, 80.0),
+                "outputs": {
+                    "affine": {"shift_x": 1.234567, "shift_y": 1.234567, "shift_z": np.nan},
+                    "random": {"subsample_final": 80},
+                    "iterative": {"last_iteration": 4},
+                },
+            },
+        ]
+        assert len(blockwise_coreg.meta["outputs"]["steps"][0]["blocks"]) == 2
+        assert blockwise_coreg.meta["outputs"]["steps"][0] is blockwise_coreg.procstep.meta["outputs"]
+        assert "blocks" not in blockwise_coreg.meta["outputs"]
+
+        simulated_info = blockwise_coreg.info(as_str=True)
+        simulated_info_lines = simulated_info.split("\n")
+        output_index = len(infos_before_fit.split("\n")) - 1
+        info = ("shift_x", "shift_y", "shift_z", "subsample_final")
+
+        from xdem.coreg.base import dict_key_to_str
+
+        for k, name in enumerate(info):
+            print(k, name, dict_key_to_str[name], simulated_info_lines[output_index + k + 1])
+            assert name in simulated_info_lines[output_index + k + 1]
+            assert dict_key_to_str[name] in simulated_info_lines[output_index + k + 1]
+
+        blocks_index = output_index + 1 + len(info) + 1
+        assert " ".join(simulated_info_lines[blocks_index].split()) == "0_0: 1.000, -2.000, 0.000, 100"
+        # assert " ".join(simulated_info_lines[blocks_index + 1].split()) == "0_1: 1.234, 1.234, nan, 80"
+
+        block_0_0_index = next(i for i, line in enumerate(simulated_info_lines) if line.strip() == "Block (0, 0)")
+        assert "Center: (20.0, 40.0)" in " ".join(simulated_info_lines[block_0_0_index + 1].split())
+        assert "Iterative" == simulated_info_lines[block_0_0_index + 2].split()[0]
+        block_0_1_index = next(i for i, line in enumerate(simulated_info_lines) if line.strip() == "Block (0, 1)")
+        assert "Center: (60.0, 80.0)" in " ".join(simulated_info_lines[block_0_1_index + 1].split())
+        assert "Iterative" == simulated_info_lines[block_0_1_index + 2].split()[0]
+
+    def test_init_raises_if_step_is_coreg_pipeline(self, mp_config, step) -> None:
+        """Test error is raised when the coregistration step is a pipeline."""
+        with pytest.raises(
+            ValueError, match="The 'step' argument must be a single affine coregistration method, not a pipeline."
+        ):
+            xdem.coreg.BlockwiseCoreg(step=step + xdem.coreg.NuthKaab(), mp_config=mp_config)
 
     def test_init_raises_if_both_mp_config_and_parent_path_are_provided(self, mp_config, step, tmp_path) -> None:
         """Test error is raised when both 'mp_config' and 'parent_path' are set."""
