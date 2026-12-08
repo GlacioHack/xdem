@@ -161,56 +161,47 @@ def materialize_dem_output(
 ##############################
 
 
-def write_constant_dem(filename: str, config: RuntimeConfig, *, longyearbyen: bool = False) -> None:
-    """Write a deterministic constant dem one storage block at a time or a longyearbyen data part."""
-    # TODO
+def write_curved_dem(filename: str, config: RuntimeConfig, projected: bool = True) -> None:
+    """Write a deterministic projected synthetic relief block by block."""
 
     if os.path.exists(filename):
         return
 
     height, width = config.shape
 
-    if longyearbyen:
-        import xdem.examples
-
-        dem = xdem.DEM(xdem.examples.get_path("longyearbyen_ref_dem"))
-        dem.astype("float32", inplace=True)
-        dem.set_nodata(-99999)
-        dem = dem.icrop((0, 0, width, height))
-        dem.to_file(filename)
-        import sys
-
-        print(f"Size : {dem.shape}", file=sys.stderr, flush=True)
-        # TODO deterministic relief
+    if projected:
+        transform = rio.Affine(2, 0, 500_000, 0, -2, 7_000_000)
+        crs = 32632
     else:
-        # Use a real WGS84 extent so reprojection exercises a coordinate transform
-        height, width = config.shape
-        transform = rio.transform.from_bounds(7.0, 45.0, 8.0, 46.0, width=width, height=height)
-        block_y = tiff_block_size(height, config.chunks[0])
-        block_x = tiff_block_size(width, config.chunks[1])
+        transform = rio.Affine(0.02, 0, 7.0, 0, -0.02, 46.0)
+        crs = 4326
+    block_y = tiff_block_size(height, config.chunks[0])
+    block_x = tiff_block_size(width, config.chunks[1])
 
-        # Compression keeps the deterministic constant fixture compact on disk
-        with rio.open(
-            filename,
-            "w",
-            driver="GTiff",
-            height=height,
-            width=width,
-            count=1,
-            dtype="float32",
-            crs=4326,
-            transform=transform,
-            nodata=-99999,
-            tiled=True,
-            blockxsize=block_x,
-            blockysize=block_y,
-            compress="DEFLATE",
-            BIGTIFF="IF_NEEDED",
-        ) as destination:
-            # Allocate only the current storage block instead of the complete raster
-            for _, window in destination.block_windows(1):
-                block = np.full((int(window.height), int(window.width)), config.dem_value, dtype=np.float32)
-                destination.write(block, indexes=1, window=window)
+    with rio.open(
+        filename,
+        "w",
+        driver="GTiff",
+        height=height,
+        width=width,
+        count=1,
+        dtype="float32",
+        crs=crs,
+        transform=transform,
+        nodata=-99999,
+        tiled=True,
+        blockxsize=block_x,
+        blockysize=block_y,
+        compress="DEFLATE",
+        BIGTIFF="IF_NEEDED",
+    ) as destination:
+        for _, window in destination.block_windows(1):
+            rows = np.arange(int(window.row_off), int(window.row_off + window.height))[:, None]
+            columns = np.arange(int(window.col_off), int(window.col_off + window.width))[None, :]
+            block = (
+                config.dem_value + 5 * np.sin(columns / 7) + 3 * np.cos(rows / 6) + 2 * np.sin((columns + rows) / 11)
+            ).astype(np.float32)
+            destination.write(block, indexes=1, window=window)
 
 
 def write_transformed_dem(
@@ -235,6 +226,7 @@ def write_transformed_dem(
         flush=True,
     )
     dem_ref = xdem.DEM(source_filename)
+
     dem_ref.astype("float64", inplace=True)
     dem_ref.set_nodata(np.nan)
 

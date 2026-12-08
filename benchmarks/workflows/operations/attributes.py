@@ -15,9 +15,9 @@ from benchmarks.workflows.core import (
     execution_cases,
     parameter_config,
 )
-from benchmarks.workflows.io import write_constant_dem
+from benchmarks.workflows.io import write_curved_dem
 
-ORDER = 40
+ORDER = 10
 TERRAIN_ATTRIBUTES = ("slope", "aspect")  # "curvature", "tpi", "tri", "roughness", "vrm", "rugosity", "slope_2d"
 # TERRAIN_ATTRIBUTES += (["slope", "aspect"])
 SURFACE_FITS = ("Horn", "Florinsky")  #  "ZevenbergThorne",
@@ -44,7 +44,7 @@ def prepare_attributes(runner: Any, case: Case) -> None:
     """Prepare the DEM."""
 
     filename = runner.path("source-dem.tif")
-    write_constant_dem(filename, runner.config, longyearbyen=True)
+    write_curved_dem(filename, runner.config)
 
 
 def run_attributes(runner: Any, case: Case) -> float:

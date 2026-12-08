@@ -6,21 +6,18 @@ from collections.abc import Mapping
 from typing import Any
 
 import xdem
-import xdem.examples
 from benchmarks.workflows.config import (
-    COREG_ROTATION,
-    COREG_TRANSLATION,
     DEM_CHUNK_SIZES,
     DEM_SIZES,
     RuntimeConfig,
     dem_size_config,
 )
 from benchmarks.workflows.core import Case, Operation, comparison, execution_cases, parameter_config
-from benchmarks.workflows.io import write_constant_dem, write_transformed_dem
+from benchmarks.workflows.io import write_curved_dem, write_transformed_dem
 from xdem.coreg import NuthKaab, VerticalShift
 from xdem.coreg.base import Coreg
 
-ORDER = 60
+ORDER = 20
 
 COREG_METHODS: dict[str, type[Coreg]] = {
     "vertical_shift": VerticalShift,
@@ -41,19 +38,16 @@ TRANSFORMATIONS = {1: "translation", 2: "rotation", 3: "translation + rotation"}
 transformation_note = "(1: translation, 2: rotation, 3: translation + rotation)"
 
 
-def transformation_config(parameter: int | float | None, case: Case) -> Mapping[str, Any]:
-    """Configure translation (1), rotation (2), or both (3) for the moving DEM."""
+def transformation_config(parameter: int | float | None = 3, case: Case | None = None) -> Mapping[str, Any]:
+    """Configure translation (1), rotation (2), or both (3, the default) for the moving DEM."""
 
-    translation = COREG_TRANSLATION if parameter in (1, 3) else (0.0, 0.0, 0.0)
-    rotation = COREG_ROTATION if parameter in (2, 3) else (0.0, 0.0, 0.0)
-    return {
-        "x_offset": translation[0],
-        "y_offset": translation[1],
-        "z_offset": translation[2],
-        "x_rotation": rotation[0],
-        "y_rotation": rotation[1],
-        "z_rotation": rotation[2],
-    }
+    if parameter == 1:
+        return {"x_rotation": 0.0, "y_rotation": 0.0, "z_rotation": 0.0}
+    if parameter == 2:
+        return {"x_offset": 0.0, "y_offset": 0.0, "z_offset": 0.0}
+    if parameter is None or parameter == 3:
+        return {}
+    raise ValueError(f"Unknown transformation: {parameter}")
 
 
 def chunk_size(parameter: int | float | None, case: Case) -> Mapping[str, Any]:
@@ -74,7 +68,7 @@ def prepare_coregistration(runner: Any, case: Case) -> None:
     """Prepare the reference and to-be-aligned DEMs."""
 
     reference = runner.path("ref-dem.tif")
-    write_constant_dem(reference, runner.config, longyearbyen=True)
+    write_curved_dem(reference, runner.config)
     write_transformed_dem(reference, runner.path("tba-dem.tif"), runner.config)
 
 
@@ -140,7 +134,7 @@ CASES = tuple(
     for case in execution_cases(
         None,
         None,
-        executions=("inmem", "dask"),
+        executions=("inmem",),  # "dask"
         coreg_method=method,
         labels={
             "coreg_method": coreg_class.__name__,
@@ -148,7 +142,7 @@ CASES = tuple(
     )
 )
 
-CHUNK_CASES = tuple(case for case in CASES if case.coreg_method == "nuth_kaab" and case.execution == "dask")
+# CHUNK_CASES = tuple(case for case in CASES if case.coreg_method == "nuth_kaab" and case.execution == "dask")
 
 BENCHMARKS = (
     *(
@@ -177,18 +171,18 @@ BENCHMARKS = (
     ),
 )
 
-CHUNK_BENCHMARKS = tuple(
-    parameter_config(
-        "chunk_size",
-        DEM_CHUNK_SIZES,
-        operation,
-        CHUNK_CASES,
-        chunk_size,
-        parameter_label="Size of chunks (pixels per side)",
-        parameter_title="Chunk size",
-    )
-    for operation in OPERATIONS
-)
+# CHUNK_BENCHMARKS = tuple(
+#     parameter_config(
+#         "chunk_size",
+#         DEM_CHUNK_SIZES,
+#         operation,
+#         CHUNK_CASES,
+#         chunk_size,
+#         parameter_label="Size of chunks (pixels per side)",
+#         parameter_title="Chunk size",
+#     )
+#     for operation in OPERATIONS
+# )
 
 COMPARISONS = (
     *(
@@ -199,7 +193,7 @@ COMPARISONS = (
             slug=f"{benchmark.operation.name.replace('_', '-')}-{execution}-methods-{benchmark.parameter_name.replace('_', '-')}",
         )
         for benchmark in BENCHMARKS
-        for execution in ("inmem", "dask")
+        for execution in ("inmem",)  # "dask"
     ),
     *(
         comparison(
@@ -211,7 +205,7 @@ COMPARISONS = (
         for benchmark in BENCHMARKS
         for method in COREG_METHODS
     ),
-    *(comparison(benchmark, by="execution", summary=False) for benchmark in CHUNK_BENCHMARKS),
+    # *(comparison(benchmark, by="execution", summary=False) for benchmark in CHUNK_BENCHMARKS),
 )
 
-BENCHMARKS = (*BENCHMARKS, *CHUNK_BENCHMARKS)
+# BENCHMARKS = (*BENCHMARKS, *CHUNK_BENCHMARKS)
