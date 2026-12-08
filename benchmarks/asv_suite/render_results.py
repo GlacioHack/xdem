@@ -38,7 +38,6 @@ PDAL_CLI_LABEL = IMPLEMENTATION_LABELS["pdal"]
 COMPARISON_BENCHMARK_MODULE = "asv_suite.parameter_sweeps"
 COMPARISON_REPORT_DIRECTORY = "comparisons"
 SCALING_REPORT_PAGE = "scaling.html"
-REFERENCE_REPORT_PAGE = "gdal-pdal.html"
 PARAMETER_REPORT_PAGE = "parameters.html"
 HISTORY_REPORT_PAGE = "history.html"
 DOCUMENTATION_TIME_PLOT = "time_relative_to_gdal.svg"
@@ -110,6 +109,10 @@ SCALING_SECTION_DETAILS = {
     "Size of chunks (pixels per side)": (
         "Scaling with chunk size",
         "Chunk width and height vary while the complete dem remains fixed.",
+    ),
+    "Transformation (1: translation, 2: rotation, 3: translation + rotation)": (
+        "Coregistration transformations",
+        "Compare translation, rotation and their combination between reference and to-be-aligned DEMs.",
     ),
     "Number of interpolated points": (
         "Scaling with the number of interpolated points",
@@ -511,16 +514,6 @@ def _gdal_comparisons() -> tuple[Comparison, ...]:
     )
 
 
-def _pdal_comparisons() -> tuple[Comparison, ...]:
-    """Return documentation comparisons that provide a PDAL CLI reference line."""
-
-    return tuple(
-        comparison
-        for comparison in COMPARISONS
-        if comparison.documentation and any(label == PDAL_CLI_LABEL for label, _ in comparison.series)
-    )
-
-
 def _largest_shared_parameter(
     comparison: Comparison,
     records: list[ComparisonMeasurement],
@@ -578,6 +571,11 @@ def _documentation_operation_name(comparison: Comparison) -> str:
         "grid": "Nearest gridding",
         "subsample": "Subsampling",
         "to_pointcloud": "Point cloud conversion",
+        "attributes": "Terrain attributes",
+        "coreg_fit": "Coregistration fit",
+        "coreg_apply": "Coregistration apply",
+        "topo": "Topo",
+        "accuracy": "Accuracy",
     }
     return operation_labels[comparison.operation]
 
@@ -717,36 +715,48 @@ def _plot_memory_increase_by_operation(
     records: list[ComparisonMeasurement],
     output: Path,
 ) -> None:
-    """Compare additional process-tree memory on the largest shared GDAL workload."""
+    """Compare additional process-tree memory on the largest shared DEM workload."""
 
     # Import plotting only for an explicit rendering command
     import matplotlib.pyplot as plt
 
-    comparisons = _gdal_comparisons()
-    series_labels = ("In memory", "Dask", "Multiprocessing", GDAL_CLI_LABEL)
+    comparisons = _scaling_comparisons()
+    if not comparisons:
+        raise ValueError("No DEM-size comparisons are available for the memory plot")
+    series_labels = ("In memory", "Dask", "Multiprocessing")
     bar_width = 0.2
     positions = list(range(len(comparisons)))
     figure, axis = plt.subplots(figsize=(10, 4.8), layout="constrained")
 
     for series_index, series_label in enumerate(series_labels):
-        memory_increases = []
-        for comparison in comparisons:
+        memory_increases: list[tuple[int, float]] = []
+        for position, comparison in enumerate(comparisons):
+            if not any(label == series_label for label, _ in comparison.series):
+                continue
             parameter = _largest_shared_parameter(comparison, records)
             measurement = _measurement_at(records, comparison.slug, series_label, parameter)
-            memory_increases.append(measurement.process_tree_mem_increase_mb)
+            memory_increases.append((position, measurement.process_tree_mem_increase_mb))
+            # Save position and value for bar plotting, but skip series with no measurements
+            # position kept to plot them in the correct location, even if some series are missing
 
+        if not memory_increases:
+            continue
+
+        series_positions, values = zip(*memory_increases)
         # Show every implementation directly because each value already excludes its initialized baseline
         offset = (series_index - (len(series_labels) - 1) / 2) * bar_width
         bars = axis.bar(
-            [position + offset for position in positions],
-            memory_increases,
+            [position + offset for position in series_positions],
+            values,
             width=bar_width,
             label=series_label,
             color=SERIES_COLORS[series_label],
         )
         axis.bar_label(bars, fmt="%.0f", padding=3, fontsize=8)
 
-    axis.set_xticks(positions, [_documentation_operation_name(comparison) for comparison in comparisons])
+    axis.set_xticks(
+        positions, [_operation_and_method_label(comparison) for comparison in comparisons], rotation=30, ha="right"
+    )
     axis.set_ylabel("Additional combined memory (MB)")
     axis.grid(axis="y", alpha=0.3)
     axis.legend(ncol=4)
@@ -763,7 +773,9 @@ def _plot_memory_increase_by_dem_size(
     # Import plotting only for an explicit rendering command
     import matplotlib.pyplot as plt
 
-    comparisons = _gdal_comparisons()
+    comparisons = _scaling_comparisons()
+    if not comparisons:
+        raise ValueError("No DEM-size comparisons are available for the memory scaling plot")
     column_count = 3
     row_count = math.ceil(len(comparisons) / column_count)
     figure, axes = plt.subplots(
@@ -792,7 +804,7 @@ def _plot_memory_increase_by_dem_size(
                 color=SERIES_COLORS[series_label],
             )
 
-        axis.set_title(_documentation_operation_name(comparison))
+        axis.set_title(_operation_and_method_label(comparison))
         axis.set_xlabel("Size of dem (pixels per side)")
         axis.set_ylabel("Additional combined memory (MB)")
         axis.grid(alpha=0.3)
@@ -802,7 +814,11 @@ def _plot_memory_increase_by_dem_size(
         axis.set_visible(False)
 
     # One legend applies to every panel and leaves the operation curves uncluttered
-    handles, labels = axes.flat[0].get_legend_handles_labels()
+    legend = {}
+    for axis in axes.flat[: len(comparisons)]:
+        handles, labels = axis.get_legend_handles_labels()
+        legend.update(zip(labels, handles))
+    handles, labels = list(legend.values()), list(legend.keys())
     figure.legend(handles, labels, loc="lower center", bbox_to_anchor=(0.5, -0.02), ncol=4)
     figure.savefig(output, format="svg", bbox_inches="tight")
     plt.close(figure)
@@ -837,8 +853,8 @@ def render_documentation_snapshot(
     records = collect_comparison_measurements(result)
 
     # Documentation uses concise summaries while the ASV site retains every detailed panel
-    # _plot_memory_increase_by_operation(records, output_directory / DOCUMENTATION_MEMORY_PLOT)
-    # _plot_memory_increase_by_dem_size(records, output_directory / DOCUMENTATION_MEMORY_SCALING_PLOT)
+    _plot_memory_increase_by_operation(records, output_directory / DOCUMENTATION_MEMORY_PLOT)
+    _plot_memory_increase_by_dem_size(records, output_directory / DOCUMENTATION_MEMORY_SCALING_PLOT)
     (output_directory / DOCUMENTATION_DATA).write_text(
         json.dumps(_result_payload(result, records), indent=2) + "\n",
         encoding="utf-8",
@@ -1022,7 +1038,7 @@ def _engine_summary_comparisons() -> tuple[Comparison, ...]:
     """Select one representative input axis for every in-memory operation and method."""
 
     # Prefer a direct engine comparison, then fall back to an execution comparison containing in-memory execution
-    selected: dict[tuple[str, str | None], tuple[int, Comparison]] = {}
+    selected: dict[tuple[str, Comparison]] = {}
     for comparison in COMPARISONS:
         if not comparison.summary:
             continue
@@ -1213,7 +1229,7 @@ def _default_comparisons() -> tuple[Comparison, ...]:
 
 def _scaling_comparisons() -> tuple[Comparison, ...]:
     """Choose dem-size comparisons of execution modes with other settings at their defaults."""
-    selected: dict[str, Comparison] = {}
+    selected: dict[tuple[str, str | None, str | None], Comparison] = {}
     for comparison in COMPARISONS:
         if comparison.by != "execution" or comparison.benchmark.parameter_name != "dem_size":
             continue
@@ -1223,14 +1239,15 @@ def _scaling_comparisons() -> tuple[Comparison, ...]:
         if operation.large_data_cases and comparison.method != operation.large_data_cases[0].method:
             continue
         cases = _default_cases(comparison)
-        if not any(case.execution == "dask" for case in cases):
+        if not cases:
             continue
 
         # A comparison may include an external tool or force a non-default chunk strategy
         comparison = replace(comparison, cases=cases)
-        current = selected.get(comparison.operation)
+        key = (comparison.operation, comparison.terrain_attribute, comparison.coreg_method)
+        current = selected.get(key)
         if current is None or len(comparison.cases) > len(current.cases):
-            selected[comparison.operation] = comparison
+            selected[key] = comparison
     return tuple(selected.values())
 
 
@@ -1254,6 +1271,7 @@ def _headline_summary_table(records: list[ComparisonMeasurement]) -> str:
     for comparison in comparisons:
         operation = comparison.benchmark.operation
         label = _operation_and_method_label(comparison)
+        print(label)
         measurements = []
         default_cases = _default_cases(comparison, execution="dask")
         for series_label, class_name in comparison.series:
@@ -1446,7 +1464,6 @@ def _site_navigation(active_page: str, relative_root: str, include_asv_history: 
 
     links = [
         ("summary", f"{relative_root}index.html", "Summary"),
-        ("references", f"{relative_root}comparisons/{REFERENCE_REPORT_PAGE}", "GDAL / PDAL"),
         ("scaling", f"{relative_root}comparisons/{SCALING_REPORT_PAGE}", "Scaling"),
         ("options", f"{relative_root}comparisons/index.html", "Options"),
     ]
@@ -1517,21 +1534,6 @@ def _metric_guide(*, include_operation: bool = False, include_ratios: bool = Tru
     return f'<div class="metric-guide" aria-label="Metric definitions">{"".join(items)}</div>'
 
 
-def _gdal_reference_note() -> str:
-    """Explain the purpose and limits of the external GDAL comparison."""
-
-    return (
-        '<p class="comparison-note">Equivalent GDAL commands use matching inputs and output grids. '
-        "Reprojection uses a memory budget based on the GeoUtils chunk size.</p>"
-    )
-
-
-def _pdal_reference_note() -> str:
-    """Explain the purpose and limits of the external PDAL comparison."""
-
-    return '<p class="comparison-note">PDAL pipelines perform the same dem sampling and point cloud conversion.</p>'
-
-
 def _comparison_parameters() -> str:
     """List the settings and input characteristics varied by the benchmarks."""
 
@@ -1548,33 +1550,6 @@ def _comparison_parameters() -> str:
             "<li><strong>External tools:</strong> equivalent GDAL and PDAL commands.</li>",
             "</ul>",
         ]
-    )
-
-
-def _reference_html(result: Any, *, include_asv_history: bool = True) -> str:
-    """Show the GDAL and PDAL comparisons on their own page."""
-
-    body = "".join(
-        [
-            "<h1>Comparison with GDAL and PDAL</h1>",
-            "<p>These plots compare GeoUtils execution time and peak additional RAM with equivalent GDAL and PDAL "
-            "commands, using one worker and one thread.</p>",
-            _run_metadata(result),
-            "<h2>GDAL</h2>",
-            _gdal_reference_note(),
-            f'<img src="../documentation/{DOCUMENTATION_TIME_PLOT}" alt="Execution time relative to GDAL">',
-            f'<img src="../documentation/{DOCUMENTATION_MEMORY_PLOT}" alt="Peak additional RAM by operation">',
-            "<h2>PDAL</h2>",
-            _pdal_reference_note(),
-            f'<img src="../documentation/{DOCUMENTATION_PDAL_PLOT}" alt="Execution time relative to PDAL">',
-        ]
-    )
-    return _html_page(
-        "GeoUtils compared with GDAL and PDAL",
-        "references",
-        body,
-        relative_root="../",
-        include_asv_history=include_asv_history,
     )
 
 
@@ -1672,7 +1647,7 @@ def _scaling_html(result: Any, *, include_asv_history: bool = True) -> str:
     plots = []
     for comparison in _scaling_comparisons():
         slug = html.escape(comparison.slug)
-        label = html.escape(comparison.benchmark.operation.display_name)
+        label = html.escape(_operation_and_method_label(comparison))
         toc.append(f'<li><a href="#{slug}">{label}</a></li>')
         plots.append(
             f'<details class="plot-card" id="{slug}"><summary><strong>{label}</strong></summary>'
@@ -1683,7 +1658,7 @@ def _scaling_html(result: Any, *, include_asv_history: bool = True) -> str:
         [
             "<h1>Scaling with dem size</h1>",
             "<p>These plots show how execution time and peak additional RAM grow with dem size, comparing "
-            "in-memory, Dask and Multiprocessing execution with default options.</p>",
+            "available in-memory, Dask and Multiprocessing execution modes with default options.</p>",
             _run_metadata(result),
             "<p>DEM width and height vary together; chunk size stays fixed. Select an operation to show its plot.</p>",
             '<div class="scaling-layout"><nav class="plot-toc" aria-label="Scaling operations">',
@@ -1820,7 +1795,6 @@ def _site_index(
 
     # Link detailed results in the same order as the page navigation
     links = [
-        f'<li><a href="comparisons/{REFERENCE_REPORT_PAGE}">Comparison with GDAL and PDAL</a></li>',
         f'<li><a href="comparisons/{SCALING_REPORT_PAGE}">Scaling with dem size</a></li>',
         '<li><a href="comparisons/index.html">Comparison with options</a></li>',
     ]
@@ -1889,6 +1863,7 @@ def render_comparisons(
 
     # Scaling compares execution modes with the usual method, numerical backend and chunk strategy
     for comparison in _scaling_comparisons():
+        print(comparison)
         _plot_comparison(
             comparison,
             records,
@@ -1898,9 +1873,6 @@ def render_comparisons(
 
     # Use the same reference graphics in the website and documentation
     render_documentation_snapshot(result, website_directory / "documentation")
-    (report_directory / REFERENCE_REPORT_PAGE).write_text(
-        _reference_html(result, include_asv_history=include_asv_history), encoding="utf-8"
-    )
     (report_directory / PARAMETER_REPORT_PAGE).write_text(
         _parameter_html(result, include_asv_history=include_asv_history), encoding="utf-8"
     )
