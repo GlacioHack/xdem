@@ -311,3 +311,46 @@ def test_topo_without_terrain_attributes_in_config(get_topo_config_test):
     topo_config["terrain_attributes"] = ["hillshade", "slope", "max_curvature"]
     doc = schemas.validate_configuration(topo_config, schemas.TOPO_SCHEMA)
     assert doc["terrain_attributes"] == ["hillshade", "slope", "max_curvature"]
+
+
+@pytest.mark.parametrize(
+    "inputs_mask",
+    [
+        [],
+        "longyearbyen_glacier_outlines",
+        ["longyearbyen_glacier_outlines"],
+        ["longyearbyen_glacier_outlines", "longyearbyen_glacier_outlines_2010"],
+    ],
+)
+@pytest.mark.parametrize("alias", [True, False])
+def test_multiple_mask(get_topo_config_test, get_accuracy_config_test, inputs_mask, alias):
+    if not alias:
+        if isinstance(inputs_mask, list):
+            inputs_mask = [xdem.examples.get_path_test(mask) for mask in inputs_mask]
+        else:
+            inputs_mask = xdem.examples.get_path_test(inputs_mask)
+
+    get_topo_config_test["inputs"][0]["path_to_mask"] = inputs_mask
+    topo = schemas.validate_configuration(get_topo_config_test, schemas.TOPO_SCHEMA)
+    assert topo["inputs"][0]["path_to_mask"] == inputs_mask
+
+    get_accuracy_config_test["inputs"]["reference_elev"]["path_to_mask"] = inputs_mask
+    get_accuracy_config_test["inputs"]["to_be_aligned_elev"]["path_to_mask"] = inputs_mask
+
+    accuracy = schemas.validate_configuration(get_accuracy_config_test, schemas.ACCURACY_SCHEMA)
+    assert accuracy["inputs"]["reference_elev"]["path_to_mask"] == inputs_mask
+    assert accuracy["inputs"]["to_be_aligned_elev"]["path_to_mask"] == inputs_mask
+
+
+@pytest.mark.parametrize(
+    "invalid_mask",
+    [["does_not_exist.tif"], ["longyearbyen_glacier_outlines", 123], [None], [None, "longyearbyen_glacier_outlines"]],
+)
+def test_invalid_multiple_masks(get_topo_config_test, get_accuracy_config_test, invalid_mask):
+    get_topo_config_test["inputs"][0]["path_to_mask"] = invalid_mask
+    with pytest.raises(ValueError):
+        schemas.validate_configuration(get_topo_config_test, schemas.TOPO_SCHEMA)
+
+    get_accuracy_config_test["inputs"]["reference_elev"]["path_to_mask"] = invalid_mask
+    with pytest.raises(ValueError):
+        schemas.validate_configuration(get_accuracy_config_test, schemas.ACCURACY_SCHEMA)

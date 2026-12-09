@@ -118,14 +118,13 @@ List of elevation inputs information.
 |-----------------------|-------------------------------------------|------------|---------|----------|
 | `path_to_elev`        | Path to elevation                         | str        |         | Yes      |
 | `force_source_nodata` | No data elevation                         | int        |         | No       |
-| `path_to_mask`        | Path to mask associated to the elevation  | str        |         | No       |
+| `path_to_mask`        | One or more mask paths for the elevation  | str, list  |         | No       |
 | `force_vcrs`          | Vertical CRS                              | int, str   |         | No       |
 | `downsample`          | Downsampling elevation factor >= 1        | int, float | 1       | No       |
 :::
 
 :::{note}
-The `path_to_mask` parameter accepts both vector and raster masks.
-For the second case, pixels with a value of 0 are considered part of the mask, while any non-zero and nodata values are considered valid.
+The `path_to_mask` parameter accepts a path or a list of paths to vector and/or raster masks. An empty list applies no mask. Vector polygons are excluded and for raster masks, zero pixels are excluded, while non-zero and nodata pixels are valid. When several masks are supplied, a pixel is valid only if it is valid in every mask.
 
 To set the vertical CRS or to override one that might exist in the metadata with ``force_vcrs``,
 please refer to {ref}`vertical-ref`.
@@ -140,7 +139,9 @@ Please refer to {ref}`data-example` to have more information.
 :::{code-block} yaml
 inputs:
   - path_to_elev: "path_to/first_elev.tif"
-    path_to_mask: "path_to/first_mask.tif"
+    path_to_mask:
+      - "path_to/first_mask.tif"
+      - "path_to/second_mask.shp"
     force_source_nodata: -32768
     force_vcrs: null
   - path_to_elev: "path_to/second_elev.tif"
