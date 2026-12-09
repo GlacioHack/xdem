@@ -361,17 +361,19 @@ class Workflows(ABC):
             return dict_with_floats
 
     @staticmethod
-    def load_dem(config_dem: Dict[str, Any] | None) -> tuple[DEM, Raster, str | None]:
+    def load_dem(
+        config_dem: Dict[str, Any] | None,
+    ) -> tuple[DEM, Raster, list[str | None] | None]:
         """
-        Generate DEM from user configuration dictionary.
+        Generate DEM and inlier mask from user configuration dictionary.
 
         :param config_dem: Configuration dictionary.
 
-        :return: DEM.
+        :return: DEM, combined inlier mask, and mask path(s).
         """
-        mask_path = None
+        masks_path = None
 
-        if config_dem is not None:
+        if config_dem is not None and "path_to_elev" in config_dem and config_dem["path_to_elev"] is not None:
             path_to_elev = config_dem["path_to_elev"]
             # If alias, get its path
             if path_to_elev in list(_FILEPATHS_ALL.keys()):
@@ -391,34 +393,39 @@ class Workflows(ABC):
                 dem.set_nodata(config_dem["force_source_nodata"], update_array=False, update_mask=False)
 
             if config_dem.get("path_to_mask") is not None:
-                mask_path = config_dem["path_to_mask"]
+                masks_path = config_dem["path_to_mask"]
+                masks_path = masks_path if isinstance(masks_path, list) else [masks_path]
 
-                # If alias, get its path
-                if mask_path in list(_FILEPATHS_ALL.keys()):
-                    mask_path = xdem.examples.get_path(mask_path)
+                for i in range(len(masks_path)):
+                    if masks_path[i] is None:
+                        continue
+                    if masks_path[i] in _FILEPATHS_ALL:
+                        masks_path[i] = xdem.examples.get_path(masks_path[i])
 
-                # Treat the mask according to its type (Vector or Raster)
-                try:
-                    mask = gu.Vector(mask_path)
-                    inlier_mask = ~mask.create_mask(dem)
-
-                except pyogrio.errors.DataSourceError as vector_error:
                     try:
-                        inlier_mask = gu.Raster(mask_path).astype(bool)
-                        inlier_mask.data = inlier_mask.data.filled(False)
-                        inlier_mask = inlier_mask.reproject(dem, silent=True)
+                        mask = gu.Vector(masks_path[i])
+                        valid_mask = ~mask.create_mask(dem)
+                    except pyogrio.errors.DataSourceError as vector_error:
+                        try:
+                            raster_mask = gu.Raster(masks_path[i])
+                            mask_data = np.ma.filled(raster_mask.data, 1)
+                            valid_mask = raster_mask.astype(bool)
+                            valid_mask.data = mask_data != 0
+                            valid_mask = valid_mask.reproject(dem, silent=True)
+                        except rasterio.errors.RasterioIOError as raster_error:
+                            raise ValueError(
+                                f"You provided a 'path_to_mask' value that is not recognised as"
+                                f" a mask: {masks_path[i]}. "
+                                f"Vector error: {vector_error}. "
+                                f"Raster error: {raster_error}."
+                            ) from raster_error
 
-                    except rasterio.errors.RasterioIOError as raster_error:
-                        raise ValueError(
-                            f"You provided a 'path_to_mask' value that is not recognised as a mask. "
-                            f"Vector error: {vector_error}. "
-                            f"Raster error: {raster_error}."
-                        ) from raster_error
+                    valid_mask.data = np.ma.filled(valid_mask.data, True)
+                    inlier_mask = valid_mask if inlier_mask is None else inlier_mask & valid_mask
 
-            return dem, inlier_mask, mask_path
+            return dem, inlier_mask, masks_path
         else:
-            logging.warning("No DEM provided")
-            return None, None, None  # type: ignore
+            raise ValueError("No DEM configuration provided.")
 
     def remove_none(self, dico: Union[Dict[str, Any], List[Any]]) -> Union[Dict[str, Any], List[Any]]:
         """

@@ -335,8 +335,20 @@ def test_load_dem_alias():
     output_dem, inlier_mask, mask_path = Workflows.load_dem(config_dem)
 
     assert output_dem.raster_equal(xdem.DEM(xdem.examples.get_path(config_dem["path_to_elev"])))
-    assert inlier_mask.raster_equal(~gu.Vector(mask_path).create_mask(output_dem))
-    assert mask_path == xdem.examples.get_path("longyearbyen_glacier_outlines")
+    assert isinstance(mask_path, list)
+    assert len(mask_path) == 1
+    assert inlier_mask is not None
+    assert inlier_mask.raster_equal(~gu.Vector(mask_path[0]).create_mask(output_dem))
+    assert mask_path[0] == xdem.examples.get_path("longyearbyen_glacier_outlines")
+
+
+@pytest.mark.parametrize(
+    "config_dem",
+    [None, {"path_to_elev": None}, {"not_path_to_elev": "longyearbyen_ref_dem"}],
+)
+def test_load_dem_without_config(config_dem):
+    with pytest.raises(ValueError, match="No DEM configuration provided"):
+        Workflows.load_dem(config_dem)
 
 
 def test_load_dem_mask(tmp_path):
@@ -345,39 +357,49 @@ def test_load_dem_mask(tmp_path):
     """
 
     # No path_to_mask
-    config_dem = dict()
-    config_dem["path_to_elev"] = "longyearbyen_ref_dem"
+    config_dem: dict[str, str | Path | list[str | Path]] = {"path_to_elev": "longyearbyen_ref_dem"}
     output_dem, inlier_mask, mask_path = Workflows.load_dem(config_dem)
     assert mask_path is None
     assert inlier_mask is None
 
     # path_to_mask = shapefile path
+
     config_dem["path_to_mask"] = xdem.examples.get_path("longyearbyen_glacier_outlines")
-    dem, inlier_mask, mask_path = Workflows.load_dem(config_dem)
-    assert inlier_mask.raster_equal(~gu.Vector(mask_path).create_mask(inlier_mask))
-    assert mask_path == config_dem["path_to_mask"]
+    output_dem, inlier_mask, mask_path = Workflows.load_dem(config_dem)
+    assert isinstance(inlier_mask, gu.Raster)
+    assert output_dem.raster_equal(xdem.DEM(xdem.examples.get_path("longyearbyen_ref_dem")))
+    assert isinstance(mask_path, list) and len(mask_path) == 1
+    assert inlier_mask.raster_equal(~gu.Vector(mask_path[0]).create_mask(inlier_mask))
+    assert isinstance(mask_path, list) and len(mask_path) == 1 and mask_path[0] == config_dem["path_to_mask"]
 
     # path_to_mask = shapefile alias
     config_dem["path_to_mask"] = "longyearbyen_glacier_outlines"
+    path_mask_0 = xdem.examples.get_path("longyearbyen_glacier_outlines")
     _, inlier_mask, mask_path = Workflows.load_dem(config_dem)
-    assert inlier_mask.raster_equal(~gu.Vector(mask_path).create_mask(inlier_mask))
-    assert mask_path == xdem.examples.get_path("longyearbyen_glacier_outlines")
+    assert inlier_mask is not None
+    assert mask_path is not None
+    assert inlier_mask.raster_equal(~gu.Vector(mask_path[0]).create_mask(inlier_mask))
+    assert isinstance(mask_path, list) and len(mask_path) == 1 and mask_path[0] == path_mask_0
 
     # path_to_mask = raster path, fitting dem
-    mask = ~gu.Vector(mask_path).create_mask(dem)
-    mask.to_file(tmp_path / "mask.tif")
+    mask1 = ~gu.Vector(mask_path[0]).create_mask(output_dem)
+    mask1.to_file(tmp_path / "mask.tif")
     config_dem["path_to_mask"] = tmp_path / "mask.tif"
     _, inlier_mask, mask_path = Workflows.load_dem(config_dem)
-    assert inlier_mask.raster_equal(mask)
-    assert mask_path == config_dem["path_to_mask"]
+    assert inlier_mask is not None
+    assert inlier_mask.raster_equal(mask1)
+    assert isinstance(mask_path, list) and len(mask_path) == 1 and mask_path[0] == config_dem["path_to_mask"]
 
     # path_to_mask = raster path, not fitting dem
-    mask_crop = mask.icrop((0, 0, 500, 600))
+    mask_crop = mask1.icrop((0, 0, 500, 600))
     mask_crop.to_file(tmp_path / "mask_crop.tif")
     config_dem["path_to_mask"] = tmp_path / "mask_crop.tif"
     _, inlier_mask, mask_path = Workflows.load_dem(config_dem)
-    assert inlier_mask.raster_equal(mask_crop.reproject(dem, silent=True))
-    assert mask_path == config_dem["path_to_mask"]
+    assert inlier_mask is not None
+    expected_mask = mask_crop.reproject(output_dem, silent=True)
+    expected_mask.data = np.ma.filled(expected_mask.data, True)
+    assert inlier_mask.raster_equal(expected_mask)
+    assert isinstance(mask_path, list) and len(mask_path) == 1 and mask_path[0] == config_dem["path_to_mask"]
 
     # path_to_mask  = raster that not exists
     config_dem["path_to_mask"] = tmp_path / "notexist.tif"
@@ -395,3 +417,69 @@ def test_load_dem_mask(tmp_path):
     config_dem["path_to_mask"] = tmp_path / "example.txt"
     with pytest.raises(ValueError, match="not recognised as a mask"):
         Workflows.load_dem(config_dem)
+
+    # path_to_mask = []
+    config_dem["path_to_mask"] = []
+    _, mask, paths = Workflows.load_dem(config_dem)
+    assert mask is None
+    assert paths == []
+
+    # path_to_mask = [vector, vector]
+    config_dem["path_to_mask"] = [
+        xdem.examples.get_path("longyearbyen_glacier_outlines"),
+        xdem.examples.get_path("longyearbyen_glacier_outlines_2010"),
+    ]
+    _, inlier_mask, mask_paths = Workflows.load_dem(config_dem)
+    assert inlier_mask is not None
+    assert mask_paths is not None
+    mask_vector = ~gu.Vector(mask_paths[0]).create_mask(output_dem)
+    mask_vector_2010 = ~gu.Vector(mask_paths[1]).create_mask(output_dem)
+    mask_vector.data = np.ma.filled(mask_vector.data, True)
+    mask_vector_2010.data = np.ma.filled(mask_vector_2010.data, True)
+    assert inlier_mask.raster_equal(mask_vector & mask_vector_2010)
+    assert isinstance(mask_paths, list) and len(mask_paths) == 2
+    assert mask_paths == [
+        xdem.examples.get_path("longyearbyen_glacier_outlines"),
+        xdem.examples.get_path("longyearbyen_glacier_outlines_2010"),
+    ]
+
+    mask_vector.to_file(tmp_path / "mask.tif")
+
+    # path_to_mask = [vector, raster]
+    config_dem["path_to_mask"] = [xdem.examples.get_path("longyearbyen_glacier_outlines_2010"), tmp_path / "mask.tif"]
+    _, inlier_mask, mask_paths = Workflows.load_dem(config_dem)
+    assert inlier_mask is not None
+    assert inlier_mask.raster_equal(mask_vector & mask_vector_2010)
+    assert isinstance(mask_paths, list) and len(mask_paths) == 2
+    assert mask_paths == [xdem.examples.get_path("longyearbyen_glacier_outlines_2010"), tmp_path / "mask.tif"]
+
+    # path_to_mask = [raster, vector]
+    config_dem["path_to_mask"] = [tmp_path / "mask.tif", xdem.examples.get_path("longyearbyen_glacier_outlines_2010")]
+    _, inlier_mask, mask_paths = Workflows.load_dem(config_dem)
+    assert inlier_mask is not None
+    assert inlier_mask.raster_equal(mask_vector & mask_vector_2010)
+    assert isinstance(mask_paths, list) and len(mask_paths) == 2
+    assert mask_paths == [tmp_path / "mask.tif", xdem.examples.get_path("longyearbyen_glacier_outlines_2010")]
+
+    # path_to_mask = [raster, raster]
+    mask_vector.data[0, 0], mask_vector_2010.data[0, 0] = False, False
+    mask_vector.data[0, 1], mask_vector_2010.data[0, 1] = False, True
+    mask_vector.data[0, 2], mask_vector_2010.data[0, 2] = True, False
+    mask_vector.data[0, 3], mask_vector_2010.data[0, 3] = True, True
+    mask_vector.to_file(tmp_path / "mask.tif")
+    mask_vector_2010.to_file(tmp_path / "mask_2010.tif")
+
+    config_dem["path_to_mask"] = [tmp_path / "mask.tif", tmp_path / "mask_2010.tif"]
+    _, inlier_mask, mask_paths = Workflows.load_dem(config_dem)
+    assert inlier_mask is not None
+    assert inlier_mask.raster_equal(mask_vector & mask_vector_2010)
+    assert isinstance(mask_paths, list) and len(mask_paths) == 2
+    assert mask_paths == [tmp_path / "mask.tif", tmp_path / "mask_2010.tif"]
+
+    # path_to_mask = [raster_cropped, raster]
+    mask_crop = mask_vector.icrop((0, 0, 500, 600))
+    mask_crop.to_file(tmp_path / "mask2.tif")
+    config_dem["path_to_mask"] = [tmp_path / "mask.tif", tmp_path / "mask2.tif"]
+    _, inlier_mask, mask_paths = Workflows.load_dem(config_dem)
+    assert inlier_mask is not None
+    assert inlier_mask.raster_equal(mask_vector)

@@ -100,7 +100,14 @@ class CustomValidator(Validator):  # type: ignore
 INPUTS_DEM = {
     "path_to_elev": {"type": "string", "required": True, "path_exists": True},
     "force_source_nodata": {"type": ["integer", "float"], "required": False, "nullable": True},
-    "path_to_mask": {"type": "string", "required": False, "path_exists": True, "nullable": True},
+    "path_to_mask": {
+        "required": False,
+        "nullable": True,
+        "anyof": [
+            {"type": "string", "path_exists": True},
+            {"type": "list", "schema": {"type": "string", "path_exists": True}},
+        ],
+    },
     "force_vcrs": {"type": ["integer", "string"], "required": False, "nullable": True, "vcrs": True, "default": None},
     "downsample": {"type": ["integer", "float"], "required": False, "default": 1, "min": 1},
 }
